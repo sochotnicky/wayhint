@@ -83,18 +83,25 @@ the calibration M4 will handle.
 ## Electron apps (Mattermost, Signal, Slack…)
 
 Chromium builds its accessibility tree only when it thinks an assistive
-technology is present. Start the app with:
+technology is present. Setting the AT-SPI bus's `IsEnabled` flag is enough.
+No per-app command-line options are needed:
 
 ```sh
-mattermost-desktop --force-renderer-accessibility
-signal-desktop     --force-renderer-accessibility
-slack              --force-renderer-accessibility
+busctl --user call org.a11y.Bus /org/a11y/bus org.freedesktop.DBus.Properties Set ssv \
+  org.a11y.Status IsEnabled b true
 ```
 
-How to make the flag permanent depends on how the app is packaged (a
-`.desktop` override in `~/.local/share/applications/`, an Arch
-`*-flags.conf`, or a Flatpak override). Check with `--list-apps` that the app
-shows `windows>=1`, then with `--tree 6` that the tree has real content.
+The flag only lasts for the current session. To set it at login, add this to
+the niri config:
+
+```kdl
+spawn-at-startup "busctl" "--user" "call" "org.a11y.Bus" "/org/a11y/bus" "org.freedesktop.DBus.Properties" "Set" "ssv" "org.a11y.Status" "IsEnabled" "b" "true"
+```
+
+Apps check the flag when they start, so restart any Electron app that was
+already running before it was set. If an app still doesn't show up in
+`wayhint probe --list-apps`, try starting it with
+`--force-renderer-accessibility`.
 
 Things to watch for with Electron:
 

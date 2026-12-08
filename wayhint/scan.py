@@ -44,8 +44,8 @@ def scan(origin_override: tuple[float, float] | None = None, max_nodes: int = 80
     if app is None:
         raise ScanError(
             f"no AT-SPI app for pid={win.pid} app_id={win.app_id}. Run `wayhint probe "
-            "--list-apps`; Electron apps need --force-renderer-accessibility and the "
-            "a11y bus IsEnabled flag."
+            "--list-apps`. Electron apps need the AT-SPI bus IsEnabled flag set before "
+            "they start (see README)."
         )
     frame = tree.find_frame(app, win.title)
     if frame is None:
