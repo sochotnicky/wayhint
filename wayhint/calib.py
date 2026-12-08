@@ -29,32 +29,38 @@ def _close(a: float, b: float, tol: float = 0.03) -> bool:
 
 
 def calibrate(frame_ext, win_size, output_scale: float, docs: list) -> tuple[Calibration, list[str]]:
+    """Find the web-content scale and the surface -> visual window margin.
+
+    Scale: a web document as wide as the window at the output scale means web
+    nodes report physical px (Chromium/Electron).
+    Margin: from that document only if it also fills the window's height (it
+    then starts at the visual corner, as in Mattermost). Apps with native chrome
+    above the web view (Slack's menu bar) don't, so the margin then comes from
+    the frame: its extra width/height over the niri window, split evenly.
+    """
     notes: list[str] = []
     ww, wh = win_size
     cal = Calibration()
 
-    # 1) Margin guess from the frame: assume horizontally symmetric shadow.
     if frame_ext and ww:
         fx, fy, fw, fh = frame_ext
-        cal.margin = ((fw - ww) / 2 - fx, 0.0)
+        cal.margin = ((fw - ww) / 2 - fx, (fh - wh) / 2 - fy)
         cal.source = "frame"
 
-    # 2) Better: the first web document that spans the whole window width.
+    if not (docs and ww):
+        return cal, notes
+
     for dx, dy, dw, dh in docs:
-        if not ww:
-            break
         for s in (output_scale, 1.0):
             if _close(dw / s, ww):
                 cal.web_scale = s
-                cal.margin = (dx / s, dy / s)
-                cal.source = f"document {dw}x{dh} @ scale {s:g}"
-                break
-        if cal.source.startswith("document"):
-            break
-    else:
-        if docs and ww:
-            dw = docs[0][2]
-            notes.append(f"web doc width {dw} doesn't match window {ww} at scale 1 or "
-                         f"{output_scale:g}; web content may be misplaced")
+                if _close(dh / s, wh):
+                    cal.margin = (dx / s, dy / s)
+                    cal.source = f"document {dw}x{dh} @ scale {s:g}"
+                else:
+                    cal.source = f"frame; web scale {s:g} from document {dw}x{dh}"
+                return cal, notes
 
+    notes.append(f"web doc width {docs[0][2]} doesn't match window {ww} at scale 1 or "
+                 f"{output_scale:g}; web content may be misplaced")
     return cal, notes
