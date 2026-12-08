@@ -104,6 +104,19 @@ def cmd_probe(args) -> int:
         print(f"wayhint: focus the target window, probing in {args.delay:g}s…", file=sys.stderr)
         time.sleep(args.delay)
 
+    if args.windows:
+        from . import niri
+        win = niri.focused_window()
+        app = tree.find_app(win.pid, win.app_id)
+        if app is None:
+            print("wayhint: no AT-SPI app for the focused window", file=sys.stderr)
+            return 2
+        for i in range(app.get_child_count()):
+            w = app.get_child_at_index(i)
+            print(f"--- window {i}")
+            tree.dump_tree(w, args.tree if args.tree is not None else 3)
+        return 0
+
     if args.tree is not None:
         from . import niri
         win = niri.focused_window()
@@ -180,6 +193,9 @@ def main(argv: list[str] | None = None) -> int:
     pr.add_argument("--json", action="store_true", help="print candidates as JSON")
     pr.add_argument("--tree", type=int, metavar="DEPTH", help="dump the raw tree to DEPTH")
     pr.add_argument("--list-apps", action="store_true", help="list apps registered with AT-SPI")
+    pr.add_argument("--windows", action="store_true",
+                    help="dump all AT-SPI windows of the focused app (default depth 3; "
+                         "use --tree N) — e.g. to see how an open context menu shows up")
     pr.set_defaults(func=cmd_probe)
 
     args = p.parse_args(argv)
