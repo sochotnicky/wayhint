@@ -82,26 +82,26 @@ the calibration M4 will handle.
 
 ## Electron apps (Mattermost, Signal, Slack…)
 
-Chromium builds its accessibility tree only when it thinks an assistive
-technology is present. Setting the AT-SPI bus's `IsEnabled` flag is enough.
-No per-app command-line options are needed:
+On Linux, Chromium has two separate accessibility switches:
 
-```sh
-busctl --user call org.a11y.Bus /org/a11y/bus org.freedesktop.DBus.Properties Set ssv \
-  org.a11y.Status IsEnabled b true
-```
+1. **Registering with AT-SPI.** This is decided once, at app start, from
+   `ACCESSIBILITY_ENABLED` / `GNOME_ACCESSIBILITY` / `QT_ACCESSIBILITY` = `1`,
+   or else from the AT-SPI bus's `IsEnabled` flag. It has to be on *before* the
+   app starts. Turn it on at login in the niri config:
 
-The flag only lasts for the current session. To set it at login, add this to
-the niri config:
+   ```kdl
+   spawn-at-startup "busctl" "--user" "call" "org.a11y.Bus" "/org/a11y/bus" "org.freedesktop.DBus.Properties" "Set" "ssv" "org.a11y.Status" "IsEnabled" "b" "true"
+   ```
 
-```kdl
-spawn-at-startup "busctl" "--user" "call" "org.a11y.Bus" "/org/a11y/bus" "org.freedesktop.DBus.Properties" "Set" "ssv" "org.a11y.Status" "IsEnabled" "b" "true"
-```
+   Apps that autostart may launch before this runs. If so, use
+   `ACCESSIBILITY_ENABLED=1` in their environment instead.
 
-Apps check the flag when they start, so restart any Electron app that was
-already running before it was set. If an app still doesn't show up in
-`wayhint probe --list-apps`, try starting it with
-`--force-renderer-accessibility`.
+2. **Building the web content tree.** Without this, Chromium exposes only an
+   app → frame skeleton. `--force-renderer-accessibility` forces it on, but it
+   also switches on by itself when a client asks any Chromium object for its
+   attributes (as Orca does). wayhint does that before scanning and waits up
+   to 2 s for the tree on the first use, so no per-app flags should be needed.
+   If `probe` warns that no web document was found, fall back to the flag.
 
 Things to watch for with Electron:
 

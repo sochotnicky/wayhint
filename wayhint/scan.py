@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 from dataclasses import dataclass, field
 
 from . import niri, tree
@@ -36,7 +37,8 @@ class Scan:
     notes: list[str] = field(default_factory=list)
 
 
-def scan(origin_override: tuple[float, float] | None = None, max_nodes: int = 8000) -> Scan:
+def scan(origin_override: tuple[float, float] | None = None, max_nodes: int = 8000,
+         wake_timeout: float = 2.0) -> Scan:
     win = niri.focused_window()
     out = niri.focused_output()
 
@@ -44,16 +46,28 @@ def scan(origin_override: tuple[float, float] | None = None, max_nodes: int = 80
     if app is None:
         raise ScanError(
             f"no AT-SPI app for pid={win.pid} app_id={win.app_id}. Run `wayhint probe "
-            "--list-apps`. Electron apps need the AT-SPI bus IsEnabled flag set before "
-            "they start (see README)."
+            "--list-apps`. Electron apps register only if the AT-SPI bus IsEnabled flag "
+            "(or ACCESSIBILITY_ENABLED=1) was set before they started (see README)."
         )
     frame = tree.find_frame(app, win.title)
     if frame is None:
         raise ScanError("app exposes no windows over AT-SPI")
 
     fext = tree.frame_extents(frame)
+    chromium = tree.is_chromium(app)
+    if chromium:
+        tree.wake_chromium(frame)
     cands, stats = tree.collect(frame, bounds=win.size, max_nodes=max_nodes)
+    if chromium and not stats.docs:
+        # First call after app start: the web tree is being built; poll briefly.
+        deadline = time.monotonic() + wake_timeout
+        while not stats.docs and time.monotonic() < deadline:
+            time.sleep(0.15)
+            cands, stats = tree.collect(frame, bounds=win.size, max_nodes=max_nodes)
     cal, notes = calibrate(fext, win.size, out.scale, stats.docs)
+    if chromium and not stats.docs:
+        notes.append("Chromium app exposes no web document (tree didn't wake up); "
+                     "try starting it with --force-renderer-accessibility")
 
     if origin_override is not None:
         origin, known = origin_override, True

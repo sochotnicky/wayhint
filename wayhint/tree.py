@@ -171,6 +171,19 @@ def find_frame(app, title: str):
     return frames[0]
 
 
+def is_chromium(app) -> bool:
+    return (_safe(app.get_toolkit_name, "") or "").lower() == "chromium"
+
+
+def wake_chromium(frame) -> None:
+    """Chromium builds its web accessibility tree lazily: it switches on when a client
+    asks any of its objects for attributes or relations (as Orca does). No
+    --force-renderer-accessibility needed, as long as the app registered with AT-SPI
+    at startup (a11y bus IsEnabled / ACCESSIBILITY_ENABLED=1)."""
+    _safe(frame.get_attributes)
+    _safe(frame.get_relation_set)
+
+
 def frame_extents(frame):
     return _extents(frame)
 
