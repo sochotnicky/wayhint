@@ -1,0 +1,49 @@
+# wayhint TODO
+
+## Now
+- [x] Right-click via AT-SPI: Shift + label runs `showContextMenu` / `ShowMenu` / `menu`
+      (on the element, else its parent). Ctrl + label = focus only.
+- [x] AT-SPI Collection scan (`get_matches`). Measured on Mattermost: 130 ms vs 107 ms
+      for the walk, same 193 hints, but native widgets misplaced (no tree structure).
+      So the walk is the default; Collection runs only when the walk is capped, or with
+      `--collection`. Re-measure on a big Slack workspace.
+- [x] Shift+label (AT-SPI `showContextMenu`) opens context menus in Signal.
+- [ ] Mattermost: `showContextMenu` reports success but no menu appears, although a real
+      right-click shows one (Select All / Copy Link / Open in new tab…). Fallbacks to try:
+      focus + Shift+F10 via `wtype` (virtual keyboard, no root), else a real right-click
+      via the virtual-pointer protocol. Possibly a per-app rule ("right_click": "keyboard").
+- [x] Context menus: hinting an open context menu works as-is (checked in Signal).
+      The overlay doesn't close the popup.
+
+## Next
+- [ ] Overlapping labels: layers toggled with Space (as in hints), or nudge labels apart.
+- [ ] Packaging: `package.nix` written (wrapGAppsHook4, LD_PRELOAD in the wrapper, no
+      re-exec); flake.nix to paste by hand. Then wire into homelab: flake input,
+      home.packages, niri bind, `ACCESSIBILITY_ENABLED=1` in session variables.
+      Measure keypress → labels with `pick -v`.
+- [ ] Startup time (~250 ms beyond the scan): optional user-level daemon (no root) that
+      keeps GTK + AT-SPI warm and remembers the active window via `window:activate`.
+- [ ] Per-app rules in a config file (include/exclude roles, scale override, alphabet).
+- [ ] Real pointer fallback via the Wayland virtual-pointer protocol (no uinput/sudo),
+      for elements with no working action, and for hover/drag.
+
+## Later / ideas
+- [ ] Fuzzy filter: type part of an element's name instead of its label.
+- [ ] Repeat count (`2` + label = do the action twice).
+- [ ] Slack / Signal / Firefox / GTK4 / Qt app checks.
+- [ ] Silence harmless warnings (atspi cache, portal) in non-verbose mode.
+
+## Blocked / upstream
+- Tiled windows need niri > 26.04 (niri#4711) for `tile_pos_in_workspace_view`.
+  niri from git (0a4060e) is built via the homelab overlay (`niri-src` input).
+  [ ] After the next login: `probe` on a tiled window shows an origin, `pick` places labels
+  correctly without `--origin` (also on a column scrolled into the middle of the strip).
+- Possible PRs to AlfredoSequeida/hints: `window_offset_in_tile` in `niri.py`, Chromium
+  tree wake-up, Electron web-content scale + shadow margin calibration.
+
+## Findings worth remembering
+- Chromium on Linux: registers with AT-SPI at startup if `ACCESSIBILITY_ENABLED=1`
+  (or the bus `IsEnabled` flag) is set; it builds the web tree lazily once a client calls
+  GetAttributes/GetRelationSet. wayhint does that, so no `--force-renderer-accessibility`.
+- Electron at output scale 1.5: web nodes report WINDOW coords in physical px (×1.5),
+  native nodes in logical px; both relative to the surface incl. CSD shadow (16/10 px).

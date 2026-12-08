@@ -62,7 +62,7 @@ are clickable elements and blue labels are text fields.
 The scan walks the accessibility tree, skipping hidden subtrees. If the walk
 hits `--max-nodes`, it falls back to AT-SPI Collection, when the app supports
 it. Add `--collection` to force Collection. `-v` shows which method ran and
-how long it took.
+how long it took. See `TODO.md` for what's planned.
 
 niri bind (until wayhint is packaged in the flake):
 
