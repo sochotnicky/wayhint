@@ -7,6 +7,15 @@ Press a key and labels appear over the buttons, fields and links of the focused
 window. Type a label to focus or activate that element. No mouse, and no pixel
 guessing, because the targets come from the app's own widget tree.
 
+## Compositors
+
+Only niri is supported so far. Everything compositor-specific lives in
+`wayhint/compositors/`: a backend only has to report the focused window
+(position on its output, size, pid, app_id) and that output's name and scale.
+The backend is picked from the environment, and `WAYHINT_COMPOSITOR=<name>`
+overrides it. The overlay needs layer-shell, so GNOME isn't an option without
+extra work.
+
 ## How positioning works
 
 Wayland apps can't know where their window sits on screen, so AT-SPI's

@@ -1,13 +1,13 @@
-"""One pass: niri window + AT-SPI walk + calibration -> window-local hint items."""
+"""One pass: focused window (compositor backend) + AT-SPI walk + calibration
+-> window-local hint items."""
 
 from __future__ import annotations
 
-import json
 import sys
 import time
 from dataclasses import dataclass, field
 
-from . import niri, tree
+from . import compositors, tree
 from .calib import Calibration, calibrate
 
 
@@ -26,8 +26,8 @@ class Item:
 
 @dataclass
 class Scan:
-    win: niri.FocusedWindow
-    out: niri.Output
+    win: compositors.Window
+    out: compositors.Output
     origin: tuple[float, float]
     origin_known: bool
     frame_ext: tuple | None
@@ -39,8 +39,12 @@ class Scan:
 
 def scan(origin_override: tuple[float, float] | None = None, max_nodes: int = 8000,
          wake_timeout: float = 2.0, force_collection: bool = False) -> Scan:
-    win = niri.focused_window()
-    out = niri.focused_output()
+    try:
+        wm = compositors.detect()
+        win = wm.focused_window()
+        out = wm.focused_output()
+    except compositors.CompositorError as e:
+        raise ScanError(str(e)) from e
 
     app = tree.find_app(win.pid, win.app_id)
     if app is None:
@@ -89,10 +93,7 @@ def scan(origin_override: tuple[float, float] | None = None, max_nodes: int = 80
         origin, known = win.origin, True
     else:
         origin, known = (0.0, 0.0), False
-        notes.append(
-            "niri gave no window position (tiled windows on niri <= 26.04); labels are "
-            "relative to the output corner. Float the window, pass --origin, or upgrade niri."
-        )
+        notes.append(wm.no_origin_hint())
 
     ww, wh = win.size
     items = []
@@ -107,11 +108,11 @@ def scan(origin_override: tuple[float, float] | None = None, max_nodes: int = 80
 
 def print_header(s: Scan, file=sys.stderr) -> None:
     w, o = s.win, s.out
-    print(f"niri window : id={w.id} app_id={w.app_id} pid={w.pid} floating={w.is_floating}",
+    print(f"window      : id={w.id} app_id={w.app_id} pid={w.pid} floating={w.is_floating}",
           file=file)
     print(f"              title={w.title!r}", file=file)
     print(f"              origin={w.origin} size={w.size}", file=file)
-    print(f"niri output : {o.name} logical={o.width}x{o.height}+{o.x}+{o.y} scale={o.scale}",
+    print(f"output      : {o.name} logical={o.width}x{o.height}+{o.x}+{o.y} scale={o.scale}",
           file=file)
     print(f"AT-SPI frame: extents(WINDOW)={s.frame_ext}", file=file)
     st = s.stats
@@ -123,4 +124,6 @@ def print_header(s: Scan, file=sys.stderr) -> None:
     for n in s.notes:
         print(f"  ! {n}", file=file)
     if not s.origin_known:
-        print(f"    niri layout: {json.dumps(w.raw.get('layout'))}", file=file)
+        extra = compositors.detect().debug_info(w)
+        if extra:
+            print(f"    {extra}", file=file)

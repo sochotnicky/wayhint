@@ -1,4 +1,4 @@
-"""wayhint — Vimium-style keyboard hints over AT-SPI for niri.
+"""wayhint — Vimium-style keyboard hints over AT-SPI for Wayland (niri for now).
 
     wayhint pick                       # hint labels over the focused window; type one
     wayhint daemon                     # stay running; `pick` then starts instantly
@@ -133,8 +133,12 @@ def cmd_probe(args) -> int:
         time.sleep(args.delay)
 
     if args.windows:
-        from . import niri
-        win = niri.focused_window()
+        from . import compositors
+        try:
+            win = compositors.detect().focused_window()
+        except compositors.CompositorError as e:
+            print(f"wayhint: {e}", file=sys.stderr)
+            return 2
         app = tree.find_app(win.pid, win.app_id)
         if app is None:
             print("wayhint: no AT-SPI app for the focused window", file=sys.stderr)
@@ -146,8 +150,12 @@ def cmd_probe(args) -> int:
         return 0
 
     if args.tree is not None:
-        from . import niri
-        win = niri.focused_window()
+        from . import compositors
+        try:
+            win = compositors.detect().focused_window()
+        except compositors.CompositorError as e:
+            print(f"wayhint: {e}", file=sys.stderr)
+            return 2
         app = tree.find_app(win.pid, win.app_id)
         frame = app and tree.find_frame(app, win.title)
         if not frame:

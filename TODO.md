@@ -38,6 +38,16 @@
 - [ ] Real pointer fallback via the Wayland virtual-pointer protocol (no uinput/sudo),
       for elements with no working action, and for hover/drag.
 
+## Other compositors
+- [x] Backend interface: `wayhint/compositors/` (focused window + output); niri backend.
+      Detection via env (`NIRI_SOCKET`), `WAYHINT_COMPOSITOR` overrides.
+- [ ] sway backend: `swaymsg -t get_tree` (rect + window_rect) and `get_outputs`.
+- [ ] Hyprland backend: `hyprctl -j activewindow` / `monitors`.
+- [ ] KDE: needs a KWin script for geometry (see hints' plasmashell backend).
+- GNOME: no layer-shell, so the overlay would need a Shell extension. Out of scope for now.
+- Check per backend: window size must be the visible geometry (no shadow), like niri's
+  `window_size`, or calibration's margin math is off.
+
 ## Later / ideas
 - [ ] Fuzzy filter: type part of an element's name instead of its label.
 - [ ] Repeat count (`2` + label = do the action twice).

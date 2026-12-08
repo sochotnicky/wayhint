@@ -15,4 +15,4 @@ dependencies = []
 wayhint = "wayhint.__main__:main"
 
 [tool.setuptools]
-packages = ["wayhint"]
+packages = ["wayhint", "wayhint.compositors"]
