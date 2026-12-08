@@ -162,3 +162,21 @@ Things to watch for with Electron:
   as buttons.
 - Whether the app runs as native Wayland or XWayland may change the window
   coordinates. Record which one you're on when you report results.
+
+## Related projects
+
+[hints](https://github.com/AlfredoSequeida/hints) does the same job, Vimium-style
+hints from the AT-SPI tree, and is more mature and broader. Prefer it if it
+covers your setup. The main differences:
+
+| | wayhint | hints |
+|---|---|---|
+| Compositors | niri only (backend interface ready for more) | X11 and several Wayland compositors (sway, Hyprland, niri, KDE, GNOME via an extension, …) |
+| Clicking | AT-SPI actions (press, click, jump, context menu); no root, no setup | Real mouse events via uinput; one-time setup with sudo, plus a background service |
+| Beyond clicking | Focus, right-click | Also hover, drag, scrolling and keyboard mouse movement |
+| Apps without an accessibility tree | Not supported | OpenCV fallback (finds elements in a screenshot) |
+| Electron / Chromium | Turns on Chromium's web tree itself; works out web-content scale, app zoom and the client-side shadow margin per window | Per-app scale settings in its config |
+
+[wl-kbptr](https://github.com/moverest/wl-kbptr) is a different approach: it
+moves the pointer with the keyboard over a grid of the screen, so it works in
+any app, but it doesn't know what the elements are.
