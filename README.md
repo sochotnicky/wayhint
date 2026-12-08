@@ -1,0 +1,86 @@
+# wayhint
+
+Vimium-style keyboard hints for desktop apps on niri (Wayland), driven by the
+AT-SPI accessibility tree.
+
+Press a key and labels appear over the buttons, fields and links of the focused
+window. Type a label to focus or activate that element. No mouse, and no pixel
+guessing, because the targets come from the app's own widget tree.
+
+## How positioning works
+
+Wayland apps can't know where their window sits on screen, so AT-SPI's
+`SCREEN` coordinates are unreliable. wayhint adds two things together:
+
+- **Widget position inside its window.** AT-SPI `CoordType.WINDOW`, which the
+  app knows.
+- **Window position on the output.** niri IPC (`niri msg --json focused-window`
+  → `layout.tile_pos_in_workspace_view + layout.window_offset_in_tile`).
+
+The labels are drawn on a transparent `gtk4-layer-shell` overlay on the focused
+output.
+
+## Status
+
+- [x] **M1: probe.** Match the niri window to its AT-SPI frame, collect
+  candidates, and draw debug boxes to check alignment.
+- [ ] **M2: picker.** Hint labels, type to select, `grab_focus()` /
+  `do_action()`, with a `ydotool` click as fallback.
+- [ ] **M3: fuzzy filter.** Type the element's name instead of the label.
+- [ ] **M4: polish.** Per-toolkit offset calibration, popups and menus, caching,
+  config file.
+
+## NixOS
+
+```sh
+git add -A          # flakes only see files tracked by git
+nix develop         # Python with PyGObject, typelibs, gtk4-layer-shell
+python -m wayhint --list-apps
+```
+
+## Requirements (Arch package names)
+
+`python-gobject`, `at-spi2-core`, `gtk4`, `gtk4-layer-shell`, and `niri` with
+layout info in IPC. The click fallback (M2) will also need `ydotool`.
+
+niri must be started via `niri-session` or a display manager, so the AT-SPI
+bus is running.
+
+## Usage (M1)
+
+```sh
+cd /data/projects/wayhint
+python -m wayhint --list-apps           # which apps expose a tree?
+python -m wayhint --delay 3             # focus the target within 3s, then read the table
+python -m wayhint --delay 3 --show      # draw boxes over it (any key closes)
+python -m wayhint --delay 3 --tree 8    # dump the raw tree
+```
+
+In the overlay, red boxes are actionable elements and blue boxes are editable
+fields. If the boxes are shifted by a constant amount, note the offset. That is
+the calibration M4 will handle.
+
+## Electron apps (Mattermost, Signal, Slack…)
+
+Chromium builds its accessibility tree only when it thinks an assistive
+technology is present. Start the app with:
+
+```sh
+mattermost-desktop --force-renderer-accessibility
+signal-desktop     --force-renderer-accessibility
+slack              --force-renderer-accessibility
+```
+
+How to make the flag permanent depends on how the app is packaged (a
+`.desktop` override in `~/.local/share/applications/`, an Arch
+`*-flags.conf`, or a Flatpak override). Check with `--list-apps` that the app
+shows `windows>=1`, then with `--tree 6` that the tree has real content.
+
+Things to watch for with Electron:
+
+- Large trees are slow to walk. The walk stops after `--max-nodes` (8000 by
+  default) and reports `capped=True`.
+- Clickable `div`s may show up as `section` with a `click` action rather than
+  as buttons.
+- Whether the app runs as native Wayland or XWayland may change the window
+  coordinates. Record which one you're on when you report results.

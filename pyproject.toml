@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wayhint"
+version = "0.0.1"
+description = "Vimium-style keyboard hints over AT-SPI for niri/Wayland"
+requires-python = ">=3.10"
+# PyGObject comes from the system (python-gobject); use a venv with
+# --system-site-packages or run with `python -m wayhint` from the repo.
+dependencies = []
+
+[project.scripts]
+wayhint = "wayhint.__main__:main"
+
+[tool.setuptools]
+packages = ["wayhint"]

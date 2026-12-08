@@ -1,0 +1,269 @@
+"""AT-SPI side: find the focused window's accessible frame and collect hint candidates.
+
+Coordinates are always requested as Atspi.CoordType.WINDOW (relative to the
+toplevel), because on Wayland apps can't know their own screen position.
+"""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+
+import gi
+
+gi.require_version("Atspi", "2.0")
+from gi.repository import Atspi  # noqa: E402
+
+R = Atspi.Role
+S = Atspi.StateType
+
+ACTION_ROLES = {
+    R.PUSH_BUTTON,
+    R.TOGGLE_BUTTON,
+    R.CHECK_BOX,
+    R.RADIO_BUTTON,
+    R.LINK,
+    R.MENU_ITEM,
+    R.CHECK_MENU_ITEM,
+    R.RADIO_MENU_ITEM,
+    R.PAGE_TAB,
+    R.COMBO_BOX,
+    R.LIST_ITEM,
+    R.TREE_ITEM,
+    R.SPIN_BUTTON,
+    R.SLIDER,
+    R.ENTRY,
+    R.PASSWORD_TEXT,
+}
+for _name in ("PUSH_BUTTON_MENU",):  # newer at-spi versions only
+    if hasattr(R, _name):
+        ACTION_ROLES.add(getattr(R, _name))
+
+
+def _safe(fn, default=None):
+    try:
+        return fn()
+    except Exception:  # dead objects, D-Bus timeouts, missing ifaces
+        return default
+
+
+def _extents(node) -> tuple[int, int, int, int] | None:
+    comp = _safe(node.get_component_iface)
+    if comp is None:
+        return None
+    r = _safe(lambda: comp.get_extents(Atspi.CoordType.WINDOW))
+    if r is None:
+        return None
+    return (r.x, r.y, r.width, r.height)
+
+
+def _actions(node) -> list[str]:
+    act = _safe(node.get_action_iface)
+    if act is None:
+        return []
+    n = _safe(act.get_n_actions, 0) or 0
+    return [(_safe(lambda i=i: act.get_action_name(i), "") or "") for i in range(n)]
+
+
+@dataclass
+class Candidate:
+    role: str
+    name: str
+    x: int
+    y: int
+    w: int
+    h: int
+    actions: list[str]
+    editable: bool
+    focusable: bool
+    depth: int
+    in_web: bool = False  # inside a Chromium/Firefox web document (may use physical px)
+    node: object = field(repr=False, compare=False, default=None)
+
+
+@dataclass
+class Stats:
+    visited: int = 0
+    pruned_hidden: int = 0
+    capped: bool = False
+    seconds: float = 0.0
+    dropped_noise: int = 0
+    # raw WINDOW extents of document-web nodes, in walk order (used for calibration)
+    docs: list = field(default_factory=list)
+
+
+NOISE_ROLES = {"landmark", "document web", "document frame", "panel", "section", "image",
+               "scroll pane", "filler"}
+WRAPPER_ACTIONS = {"clickAncestor", "showContextMenu"}
+
+
+def _is_noise(role_name: str, actions: list[str]) -> bool:
+    """Elements that are only 'clickable' because an ancestor is, or are big containers."""
+    if role_name in ("landmark", "document web", "document frame"):
+        return True
+    return role_name in NOISE_ROLES and set(actions) <= WRAPPER_ACTIONS
+
+
+def list_apps():
+    desktop = Atspi.get_desktop(0)
+    out = []
+    for i in range(_safe(desktop.get_child_count, 0) or 0):
+        app = _safe(lambda i=i: desktop.get_child_at_index(i))
+        if app is None:
+            continue
+        out.append(
+            {
+                "name": _safe(app.get_name, "") or "",
+                "pid": _safe(app.get_process_id, -1),
+                "toolkit": _safe(app.get_toolkit_name, "") or "",
+                "windows": _safe(app.get_child_count, 0) or 0,
+                "node": app,
+            }
+        )
+    return out
+
+
+def find_app(pid: int | None, app_id: str | None):
+    apps = list_apps()
+    if pid is not None:
+        for a in apps:
+            if a["pid"] == pid:
+                return a["node"]
+    if app_id:
+        key = app_id.lower().split(".")[-1]
+        for a in apps:
+            if key and key in a["name"].lower():
+                return a["node"]
+    return None
+
+
+def find_frame(app, title: str):
+    frames = []
+    for i in range(_safe(app.get_child_count, 0) or 0):
+        f = _safe(lambda i=i: app.get_child_at_index(i))
+        if f is not None:
+            frames.append(f)
+    if not frames:
+        return None
+    for f in frames:  # 1) exact title match
+        if title and (_safe(f.get_name, "") or "") == title:
+            return f
+    for f in frames:  # 2) ACTIVE state
+        st = _safe(f.get_state_set)
+        if st is not None and st.contains(S.ACTIVE):
+            return f
+    for f in frames:  # 3) first showing
+        st = _safe(f.get_state_set)
+        if st is not None and st.contains(S.SHOWING):
+            return f
+    return frames[0]
+
+
+def frame_extents(frame):
+    return _extents(frame)
+
+
+def collect(
+    frame,
+    bounds: tuple[int, int] | None = None,
+    max_nodes: int = 8000,
+    max_depth: int = 80,
+) -> tuple[list[Candidate], Stats]:
+    """Walk the frame's subtree and return visible, actionable elements."""
+    t0 = time.monotonic()
+    stats = Stats()
+    cands: list[Candidate] = []
+    seen_rects: set[tuple[int, int, int, int]] = set()
+    stack = [(frame, 0, False)]
+
+    while stack:
+        node, depth, in_web = stack.pop()
+        stats.visited += 1
+        if stats.visited > max_nodes:
+            stats.capped = True
+            break
+
+        states = _safe(node.get_state_set)
+        if states is None:
+            continue
+        if depth > 0 and not states.contains(S.SHOWING):
+            stats.pruned_hidden += 1
+            continue
+
+        role = _safe(node.get_role)
+        if role == R.DOCUMENT_WEB:
+            ext = _extents(node)
+            if ext:
+                stats.docs.append(ext)
+            in_web = True
+        editable = states.contains(S.EDITABLE)
+        focusable = states.contains(S.FOCUSABLE)
+        actions = None
+        is_cand = role in ACTION_ROLES or editable
+        if not is_cand and focusable:
+            actions = _actions(node)
+            is_cand = bool(actions)
+
+        if is_cand and depth > 0:
+            ext = _extents(node)
+            if ext and ext[2] > 0 and ext[3] > 0:
+                x, y, w, h = ext
+                inside = True  # clipping happens after calibration
+                role_name = _safe(node.get_role_name, "?") or "?"
+                acts = actions if actions is not None else _actions(node)
+                if inside and _is_noise(role_name, acts):
+                    stats.dropped_noise += 1
+                elif inside and ext not in seen_rects:
+                    seen_rects.add(ext)
+                    cands.append(
+                        Candidate(
+                            role=role_name,
+                            name=(_safe(node.get_name, "") or "").strip(),
+                            x=x,
+                            y=y,
+                            w=w,
+                            h=h,
+                            actions=acts,
+                            editable=editable,
+                            focusable=focusable,
+                            depth=depth,
+                            in_web=in_web,
+                            node=node,
+                        )
+                    )
+
+        if depth < max_depth:
+            n = _safe(node.get_child_count, 0) or 0
+            # push in reverse so traversal is document order
+            for i in range(n - 1, -1, -1):
+                child = _safe(lambda i=i: node.get_child_at_index(i))
+                if child is not None:
+                    stack.append((child, depth + 1, in_web))
+
+    stats.seconds = time.monotonic() - t0
+    return cands, stats
+
+
+def dump_tree(node, max_depth: int, depth: int = 0, out=None):
+    """Print the raw tree (for exploring what an app exposes)."""
+    import sys
+
+    out = out or sys.stdout
+    if depth > max_depth:
+        return
+    states = _safe(node.get_state_set)
+    flags = []
+    if states is not None:
+        for s, tag in ((S.SHOWING, "S"), (S.FOCUSABLE, "F"), (S.EDITABLE, "E"), (S.ACTIVE, "A")):
+            if states.contains(s):
+                flags.append(tag)
+    print(
+        f"{'  ' * depth}{_safe(node.get_role_name, '?')} "
+        f"{(_safe(node.get_name, '') or '')[:50]!r} "
+        f"[{''.join(flags)}] {_extents(node)} {_actions(node) or ''}",
+        file=out,
+    )
+    for i in range(_safe(node.get_child_count, 0) or 0):
+        child = _safe(lambda i=i: node.get_child_at_index(i))
+        if child is not None:
+            dump_tree(child, max_depth, depth + 1, out)
