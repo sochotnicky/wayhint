@@ -57,7 +57,7 @@ def cmd_pick(args) -> int:
         time.sleep(args.delay)
     t0 = time.monotonic()
     try:
-        s = scan(_origin(args.origin), args.max_nodes)
+        s = scan(_origin(args.origin), args.max_nodes, force_collection=args.collection)
     except ScanError as e:
         print(f"wayhint: {e}", file=sys.stderr)
         return 2
@@ -116,7 +116,7 @@ def cmd_probe(args) -> int:
         return 0
 
     try:
-        s = scan(_origin(args.origin), args.max_nodes)
+        s = scan(_origin(args.origin), args.max_nodes, force_collection=args.collection)
     except ScanError as e:
         print(f"wayhint: {e}", file=sys.stderr)
         return 2
@@ -165,6 +165,9 @@ def main(argv: list[str] | None = None) -> int:
     common.add_argument("--origin", metavar="X,Y",
                         help="override the window's output-local position (logical px)")
     common.add_argument("--max-nodes", type=int, default=8000)
+    common.add_argument("--collection", action="store_true",
+                        help="use AT-SPI Collection instead of the tree walk (default: only "
+                             "when the walk hits --max-nodes)")
 
     pk = sub.add_parser("pick", parents=[common], help="show hints and act on the choice")
     pk.add_argument("--alphabet", default=DEFAULT_ALPHABET, help="hint characters")

@@ -59,6 +59,11 @@ on the last key: **Shift** opens the element's context menu (right click),
 **Ctrl** only focuses it. Backspace undoes a key, Esc cancels. Yellow labels
 are clickable elements and blue labels are text fields.
 
+The scan walks the accessibility tree, skipping hidden subtrees. If the walk
+hits `--max-nodes`, it falls back to AT-SPI Collection, when the app supports
+it. Add `--collection` to force Collection. `-v` shows which method ran and
+how long it took.
+
 niri bind (until wayhint is packaged in the flake):
 
 ```kdl

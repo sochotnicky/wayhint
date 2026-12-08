@@ -88,6 +88,7 @@ class Stats:
     capped: bool = False
     seconds: float = 0.0
     dropped_noise: int = 0
+    method: str = "walk"
     # raw WINDOW extents of document-web nodes, in walk order (used for calibration)
     docs: list = field(default_factory=list)
 
@@ -188,17 +189,68 @@ def frame_extents(frame):
     return _extents(frame)
 
 
+class _Collector:
+    """Shared candidate filtering for the tree walk and the Collection query."""
+
+    def __init__(self, stats: Stats):
+        self.stats = stats
+        self.cands: list[Candidate] = []
+        self.seen_rects: dict[tuple[int, int, int, int], int] = {}  # rect -> index
+
+    def consider(self, node, states, role, depth: int, in_web: bool) -> None:
+        if role in (R.FRAME, R.WINDOW, R.APPLICATION):
+            return
+        editable = states.contains(S.EDITABLE)
+        focusable = states.contains(S.FOCUSABLE)
+        actions = None
+        is_cand = role in ACTION_ROLES or editable
+        if not is_cand and focusable:
+            actions = _actions(node)
+            is_cand = bool(actions)
+        if not is_cand:
+            return
+        ext = _extents(node)
+        if not ext or ext[2] <= 0 or ext[3] <= 0:
+            return  # clipping to the window happens after calibration
+        role_name = _safe(node.get_role_name, "?") or "?"
+        acts = actions if actions is not None else _actions(node)
+        if _is_noise(role_name, acts):
+            self.stats.dropped_noise += 1
+            return
+        x, y, w, h = ext
+        cand = Candidate(
+            role=role_name,
+            name=(_safe(node.get_name, "") or "").strip(),
+            x=x, y=y, w=w, h=h,
+            actions=acts,
+            editable=editable,
+            focusable=focusable,
+            depth=depth,
+            in_web=in_web,
+            node=node,
+        )
+        idx = self.seen_rects.get(ext)
+        if idx is None:
+            self.seen_rects[ext] = len(self.cands)
+            self.cands.append(cand)
+        else:
+            old = self.cands[idx]
+            if _score(acts, editable) > _score(old.actions, old.editable):
+                if not cand.name:
+                    cand.name = old.name
+                self.cands[idx] = cand
+
+
 def collect(
     frame,
     bounds: tuple[int, int] | None = None,
     max_nodes: int = 8000,
     max_depth: int = 80,
 ) -> tuple[list[Candidate], Stats]:
-    """Walk the frame's subtree and return visible, actionable elements."""
+    """Walk the frame's subtree node by node (works everywhere, slowest)."""
     t0 = time.monotonic()
-    stats = Stats()
-    cands: list[Candidate] = []
-    seen_rects: dict[tuple[int, int, int, int], int] = {}  # rect -> index in cands
+    stats = Stats(method="walk")
+    col = _Collector(stats)
     stack = [(frame, 0, False)]
 
     while stack:
@@ -221,48 +273,8 @@ def collect(
             if ext:
                 stats.docs.append(ext)
             in_web = True
-        editable = states.contains(S.EDITABLE)
-        focusable = states.contains(S.FOCUSABLE)
-        actions = None
-        is_cand = role in ACTION_ROLES or editable
-        if not is_cand and focusable:
-            actions = _actions(node)
-            is_cand = bool(actions)
-
-        if is_cand and depth > 0:
-            ext = _extents(node)
-            if ext and ext[2] > 0 and ext[3] > 0:
-                x, y, w, h = ext
-                inside = True  # clipping happens after calibration
-                role_name = _safe(node.get_role_name, "?") or "?"
-                acts = actions if actions is not None else _actions(node)
-                if inside and _is_noise(role_name, acts):
-                    stats.dropped_noise += 1
-                elif inside:
-                    cand = Candidate(
-                        role=role_name,
-                        name=(_safe(node.get_name, "") or "").strip(),
-                        x=x,
-                        y=y,
-                        w=w,
-                        h=h,
-                        actions=acts,
-                        editable=editable,
-                        focusable=focusable,
-                        depth=depth,
-                        in_web=in_web,
-                        node=node,
-                    )
-                    idx = seen_rects.get(ext)
-                    if idx is None:
-                        seen_rects[ext] = len(cands)
-                        cands.append(cand)
-                    else:
-                        old = cands[idx]
-                        if _score(acts, editable) > _score(old.actions, old.editable):
-                            if not cand.name:
-                                cand.name = old.name
-                            cands[idx] = cand
+        if depth > 0:
+            col.consider(node, states, role, depth, in_web)
 
         if depth < max_depth:
             n = _safe(node.get_child_count, 0) or 0
@@ -273,7 +285,60 @@ def collect(
                     stack.append((child, depth + 1, in_web))
 
     stats.seconds = time.monotonic() - t0
-    return cands, stats
+    return col.cands, stats
+
+
+def _rule(states: list, roles: list | None = None):
+    M = Atspi.CollectionMatchType
+    return Atspi.MatchRule.new(
+        Atspi.StateSet.new(states), M.ALL,
+        {}, M.ALL,
+        list(roles or []), M.ANY if roles else M.ALL,
+        [], M.ALL,
+        False,
+    )
+
+
+def _matches(coll, rule) -> list:
+    return _safe(
+        lambda: coll.get_matches(rule, Atspi.CollectionSortOrder.CANONICAL, 0, True), []
+    ) or []
+
+
+def collect_collection(frame, web_scaled: bool) -> tuple[list[Candidate], Stats] | None:
+    """Ask the app for matching nodes in a few D-Bus calls (AT-SPI Collection).
+
+    Returns None if the app doesn't implement Collection (e.g. GTK4). The tree
+    structure is lost, so `in_web` can't be known per node: for Chromium apps
+    (web_scaled=True) every node is treated as web content. Native Chromium
+    widgets (e.g. Electron window controls) may then be misplaced.
+    """
+    coll = _safe(frame.get_collection_iface)
+    if coll is None:
+        return None
+    t0 = time.monotonic()
+    stats = Stats(method="collection")
+    col = _Collector(stats)
+
+    for ext in (_extents(d) for d in _matches(coll, _rule([S.SHOWING], [R.DOCUMENT_WEB]))):
+        if ext:
+            stats.docs.append(ext)
+
+    queries = [
+        _rule([S.SHOWING], sorted(ACTION_ROLES, key=int)),
+        _rule([S.SHOWING, S.FOCUSABLE]),
+        _rule([S.SHOWING, S.EDITABLE]),
+    ]
+    for q in queries:
+        for node in _matches(coll, q):
+            stats.visited += 1
+            states = _safe(node.get_state_set)
+            if states is None:
+                continue
+            col.consider(node, states, _safe(node.get_role), -1, web_scaled)
+
+    stats.seconds = time.monotonic() - t0
+    return col.cands, stats
 
 
 def dump_tree(node, max_depth: int, depth: int = 0, out=None):

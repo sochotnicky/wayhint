@@ -38,7 +38,7 @@ class Scan:
 
 
 def scan(origin_override: tuple[float, float] | None = None, max_nodes: int = 8000,
-         wake_timeout: float = 2.0) -> Scan:
+         wake_timeout: float = 2.0, force_collection: bool = False) -> Scan:
     win = niri.focused_window()
     out = niri.focused_output()
 
@@ -57,13 +57,27 @@ def scan(origin_override: tuple[float, float] | None = None, max_nodes: int = 80
     chromium = tree.is_chromium(app)
     if chromium:
         tree.wake_chromium(frame)
-    cands, stats = tree.collect(frame, bounds=win.size, max_nodes=max_nodes)
+
+    def gather():
+        # The walk prunes hidden subtrees and keeps the tree structure (needed to tell
+        # native from web nodes), and measured faster on Mattermost (107 vs 130 ms).
+        # Collection is the fallback for trees too big to walk.
+        if not force_collection:
+            res = tree.collect(frame, bounds=win.size, max_nodes=max_nodes)
+            if not res[1].capped:
+                return res
+        res = tree.collect_collection(frame, web_scaled=chromium)
+        if res is not None and res[0]:
+            return res
+        return tree.collect(frame, bounds=win.size, max_nodes=max_nodes)
+
+    cands, stats = gather()
     if chromium and not stats.docs:
         # First call after app start: the web tree is being built; poll briefly.
         deadline = time.monotonic() + wake_timeout
         while not stats.docs and time.monotonic() < deadline:
             time.sleep(0.15)
-            cands, stats = tree.collect(frame, bounds=win.size, max_nodes=max_nodes)
+            cands, stats = gather()
     cal, notes = calibrate(fext, win.size, out.scale, stats.docs)
     if chromium and not stats.docs:
         notes.append("Chromium app exposes no web document (tree didn't wake up); "
@@ -101,7 +115,7 @@ def print_header(s: Scan, file=sys.stderr) -> None:
           file=file)
     print(f"AT-SPI frame: extents(WINDOW)={s.frame_ext}", file=file)
     st = s.stats
-    print(f"walk        : visited={st.visited} pruned_hidden={st.pruned_hidden} "
+    print(f"scan        : method={st.method} visited={st.visited} pruned_hidden={st.pruned_hidden} "
           f"noise={st.dropped_noise} capped={st.capped} candidates={len(s.items)} "
           f"took={st.seconds * 1000:.0f}ms", file=file)
     print(f"calibration : web_scale={s.cal.web_scale:g} margin={s.cal.margin} "
