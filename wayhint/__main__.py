@@ -1,6 +1,7 @@
 """wayhint — Vimium-style keyboard hints over AT-SPI for niri.
 
     wayhint pick                       # hint labels over the focused window; type one
+    wayhint daemon                     # stay running; `pick` then starts instantly
     wayhint pick --delay 2             # (from a terminal) time to focus the target first
     wayhint probe --list-apps          # which apps expose an accessibility tree
     wayhint probe --delay 3 [--show]   # table of candidates (+ debug boxes)
@@ -52,44 +53,67 @@ def _origin(arg: str | None):
     return (x, y)
 
 
-def cmd_pick(args) -> int:
-    _ensure_layer_shell_preload()
-    from . import act, overlay
-    from .scan import ScanError, print_header, scan
+def _pick_options(args) -> dict:
+    return {"origin": _origin(args.origin), "max_nodes": args.max_nodes,
+            "collection": args.collection, "alphabet": args.alphabet,
+            "boxes": args.boxes, "verbose": args.verbose}
 
+
+def cmd_pick(args) -> int:
     if args.delay:
         time.sleep(args.delay)
-    t0 = time.monotonic()
+
+    if not args.no_daemon:
+        from .client import request  # no GTK import: fast path
+        reply = request("pick", _pick_options(args))
+        if reply is not None:
+            for line in reply.get("log", []):
+                print(line, file=sys.stderr)
+            return int(reply.get("exit", 2))
+
+    _ensure_layer_shell_preload()
+    from . import overlay, picker
+    from .scan import ScanError
+
+    opts = picker.Options.from_dict(_pick_options(args))
     try:
-        s = scan(_origin(args.origin), args.max_nodes, force_collection=args.collection)
+        p = picker.prepare(opts)
     except ScanError as e:
         print(f"wayhint: {e}", file=sys.stderr)
         return 2
-    if args.verbose:
-        print_header(s)
-        print(f"scan total  : {(time.monotonic() - t0) * 1000:.0f}ms", file=sys.stderr)
-    elif not s.origin_known:
-        print(f"wayhint: {s.notes[-1]}", file=sys.stderr)
-    if not s.items:
+    for line in p.log:
+        print(line, file=sys.stderr)
+    if not p.boxes:
         print("wayhint: nothing to hint in this window", file=sys.stderr)
         return 1
 
-    labels = act.make_labels(len(s.items), args.alphabet)
-    ox, oy = s.origin
-    boxes = [overlay.Box(lbl, ox + it.x, oy + it.y, it.w, it.h, it.cand.editable)
-             for lbl, it in zip(labels, s.items)]
-    choice = overlay.run(s.out.name, boxes, mode="pick", alphabet=args.alphabet,
-                         show_boxes=args.boxes)
+    choice = overlay.run(p.scan.out.name, p.boxes, mode="pick", alphabet=opts.alphabet,
+                         show_boxes=opts.boxes)
     if choice is None:
         return 130
-
-    item = s.items[labels.index(choice.label)]
     time.sleep(0.05)  # let keyboard focus return to the app
-    what = act.activate(item.cand.node, item.cand.editable, choice.mode)
-    if args.verbose:
-        print(f"chosen      : {choice.label} -> {item.cand.role} {item.cand.name!r}: {what}",
-              file=sys.stderr)
+    line = picker.apply(p, choice, opts)
+    if opts.verbose:
+        print(line, file=sys.stderr)
     return 0
+
+
+def cmd_daemon(args) -> int:
+    from .client import request, socket_path
+
+    if args.stop:
+        reply = request("quit")
+        print("wayhint daemon: stopped" if reply is not None else "wayhint daemon: not running",
+              file=sys.stderr)
+        return 0
+    if args.status:
+        running = request("ping") is not None
+        print(f"wayhint daemon: {'running' if running else 'not running'} ({socket_path()})")
+        return 0 if running else 1
+
+    _ensure_layer_shell_preload()
+    from . import daemon
+    return daemon.main()
 
 
 def cmd_probe(args) -> int:
@@ -190,7 +214,14 @@ def main(argv: list[str] | None = None) -> int:
     pk.add_argument("--alphabet", default=DEFAULT_ALPHABET, help="hint characters")
     pk.add_argument("--boxes", action="store_true", help="also outline each target")
     pk.add_argument("-v", "--verbose", action="store_true", help="diagnostics on stderr")
+    pk.add_argument("--no-daemon", action="store_true",
+                    help="run in this process even if `wayhint daemon` is running")
     pk.set_defaults(func=cmd_pick)
+
+    dm = sub.add_parser("daemon", help="stay running for instant `pick` (Unix socket)")
+    dm.add_argument("--stop", action="store_true", help="stop a running daemon")
+    dm.add_argument("--status", action="store_true", help="is a daemon running?")
+    dm.set_defaults(func=cmd_daemon)
 
     pr = sub.add_parser("probe", parents=[common], help="diagnostics")
     pr.add_argument("--show", action="store_true", help="draw debug boxes in an overlay")

@@ -30,8 +30,10 @@
       re-exec); flake.nix to paste by hand. Then wire into homelab: flake input,
       home.packages, niri bind, `ACCESSIBILITY_ENABLED=1` in session variables.
       Measure keypress → labels with `pick -v`.
-- [ ] Startup time (~250 ms beyond the scan): optional user-level daemon (no root) that
-      keeps GTK + AT-SPI warm and remembers the active window via `window:activate`.
+- [x] Daemon mode: `wayhint daemon` keeps GTK + AT-SPI warm; `pick` talks to it over a
+      Unix socket (client starts in ~60 ms, no GTK import), falls back to one-shot.
+- [ ] Start the daemon at login (niri spawn-at-startup or a systemd user service).
+- [ ] Measure keypress -> labels with and without the daemon.
 - [ ] Per-app rules in a config file (include/exclude roles, scale override, alphabet).
 - [ ] Real pointer fallback via the Wayland virtual-pointer protocol (no uinput/sudo),
       for elements with no working action, and for hover/drag.
@@ -39,7 +41,8 @@
 ## Later / ideas
 - [ ] Fuzzy filter: type part of an element's name instead of its label.
 - [ ] Repeat count (`2` + label = do the action twice).
-- [ ] Slack / Signal / Firefox / GTK4 / Qt app checks.
+- [ ] App checks. Working: Mattermost, Slack, Signal, Feishin (Electron), Firefox,
+      tremotesf (Qt). Still to try: a GTK4 app, a GTK3 app.
 - [ ] Silence harmless warnings (atspi cache, portal) in non-verbose mode.
 
 ## Blocked / upstream

@@ -64,6 +64,24 @@ hits `--max-nodes`, it falls back to AT-SPI Collection, when the app supports
 it. Add `--collection` to force Collection. `-v` shows which method ran and
 how long it took. See `TODO.md` for what's planned.
 
+## Daemon mode
+
+```sh
+wayhint daemon            # keep running (e.g. from niri spawn-at-startup)
+wayhint daemon --status   # is it running?
+wayhint daemon --stop
+```
+
+With the daemon running, `wayhint pick` doesn't load GTK at all. It sends its
+options over a Unix socket (`$XDG_RUNTIME_DIR/wayhint.sock`), and the daemon,
+which already has GTK and the AT-SPI connection up, scans, shows the overlay
+and acts. `-v` output comes back to the `pick` process. Pressing the bind again
+while labels are shown closes them. Without a daemon, or with `--no-daemon`,
+`pick` works on its own as before.
+
+The daemon runs the code it was started with, so restart it after editing
+wayhint.
+
 ## Installing (Nix)
 
 The flake exports `packages.<system>.default` (built from `package.nix`) and

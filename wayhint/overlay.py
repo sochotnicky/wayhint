@@ -46,7 +46,14 @@ def _find_monitor(name: str):
     return None
 
 
+_css_done = False
+
+
 def _transparent_css():
+    global _css_done
+    if _css_done:
+        return
+    _css_done = True
     css = "window, window.background { background: transparent; }"
     provider = Gtk.CssProvider()
     if hasattr(provider, "load_from_string"):
@@ -118,14 +125,18 @@ def _draw_pick(cr, width, height, st: _State):
         _pill(cr, x, y, st.typed.upper(), b.label[len(st.typed):].upper(), b.editable)
 
 
-def run(output_name: str, boxes: list[Box], mode: str = "pick",
-        alphabet: str = "", show_boxes: bool = False) -> Choice | None:
-    st = _State(boxes, mode, alphabet, show_boxes)
-    app = Gtk.Application()
+class Overlay:
+    """One overlay window. Calls on_done(Choice | None) exactly once, after the
+    window is gone. Works in a one-shot app (run()) and in the daemon."""
 
-    def on_activate(app):
+    def __init__(self, app, output_name: str, boxes: list[Box], on_done,
+                 mode: str = "pick", alphabet: str = "", show_boxes: bool = False):
+        self.st = _State(boxes, mode, alphabet, show_boxes)
+        self.on_done = on_done
+        self.done = False
         _transparent_css()
-        win = Gtk.ApplicationWindow(application=app)
+
+        win = self.win = Gtk.ApplicationWindow(application=app)
         LS.init_for_window(win)
         LS.set_namespace(win, "wayhint")
         LS.set_layer(win, LS.Layer.OVERLAY)
@@ -137,53 +148,76 @@ def run(output_name: str, boxes: list[Box], mode: str = "pick",
         if mon is not None:
             LS.set_monitor(win, mon)
 
-        area = Gtk.DrawingArea()
-
-        def draw(_a, cr, w, h, _d):
-            if st.mode == "debug":
-                _draw_debug(cr, st)
-            else:
-                _draw_pick(cr, w, h, st)
-
-        area.set_draw_func(draw, None)
-        win.set_child(area)
+        self.area = Gtk.DrawingArea()
+        self.area.set_draw_func(self._draw, None)
+        win.set_child(self.area)
 
         keys = Gtk.EventControllerKey()
-
-        def on_key(_c, keyval, _keycode, state):
-            if st.mode == "debug":
-                app.quit()
-                return True
-            name = Gdk.keyval_name(keyval) or ""
-            if name == "Escape":
-                app.quit()
-            elif name == "BackSpace":
-                st.typed = st.typed[:-1]
-                area.queue_draw()
-            elif len(name) == 1 and name.lower() in st.alphabet:
-                nxt = st.typed + name.lower()
-                matches = [b for b in st.boxes if b.label.startswith(nxt)]
-                if len(matches) == 1 and matches[0].label == nxt:
-                    if state & Gdk.ModifierType.CONTROL_MASK:
-                        mode = "focus"
-                    elif state & Gdk.ModifierType.SHIFT_MASK:
-                        mode = "secondary"
-                    else:
-                        mode = "primary"
-                    st.result = Choice(nxt, mode)
-                    app.quit()
-                elif matches:
-                    st.typed = nxt
-                    area.queue_draw()
-            return True
-
-        keys.connect("key-pressed", on_key)
+        keys.connect("key-pressed", self._on_key)
         win.add_controller(keys)
         win.present()
 
+    def _draw(self, _a, cr, w, h, _d):
+        if self.st.mode == "debug":
+            _draw_debug(cr, self.st)
+        else:
+            _draw_pick(cr, w, h, self.st)
+
+    def _on_key(self, _c, keyval, _keycode, state):
+        st = self.st
+        if st.mode == "debug":
+            self.finish(None)
+            return True
+        name = Gdk.keyval_name(keyval) or ""
+        if name == "Escape":
+            self.finish(None)
+        elif name == "BackSpace":
+            st.typed = st.typed[:-1]
+            self.area.queue_draw()
+        elif len(name) == 1 and name.lower() in st.alphabet:
+            nxt = st.typed + name.lower()
+            matches = [b for b in st.boxes if b.label.startswith(nxt)]
+            if len(matches) == 1 and matches[0].label == nxt:
+                if state & Gdk.ModifierType.CONTROL_MASK:
+                    mode = "focus"
+                elif state & Gdk.ModifierType.SHIFT_MASK:
+                    mode = "secondary"
+                else:
+                    mode = "primary"
+                self.finish(Choice(nxt, mode))
+            elif matches:
+                st.typed = nxt
+                self.area.queue_draw()
+        return True
+
+    def finish(self, result: Choice | None) -> None:
+        if self.done:
+            return
+        self.done = True
+        self.win.destroy()
+        self.on_done(result)
+
+    def cancel(self) -> None:
+        self.finish(None)
+
+
+def run(output_name: str, boxes: list[Box], mode: str = "pick",
+        alphabet: str = "", show_boxes: bool = False) -> Choice | None:
+    """One-shot: show the overlay, block until a choice or Esc, return it."""
+    app = Gtk.Application()
+    result: list[Choice | None] = [None]
+
+    def on_activate(app):
+        def done(choice):
+            result[0] = choice
+            app.quit()
+
+        Overlay(app, output_name, boxes, done, mode=mode, alphabet=alphabet,
+                show_boxes=show_boxes)
+
     app.connect("activate", on_activate)
     app.run([])
-    return st.result
+    return result[0]
 
 
 def show(output_name: str, boxes: list[Box]) -> None:

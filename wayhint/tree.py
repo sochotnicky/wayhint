@@ -136,17 +136,25 @@ def list_apps():
     return out
 
 
+def _uncached(app):
+    """The daemon lives for hours: make sure libatspi doesn't answer from a cache
+    filled during an earlier pick (states, names, children change all the time)."""
+    _safe(lambda: app.set_cache_mask(Atspi.Cache.NONE))
+    _safe(app.clear_cache)
+    return app
+
+
 def find_app(pid: int | None, app_id: str | None):
     apps = list_apps()
     if pid is not None:
         for a in apps:
             if a["pid"] == pid:
-                return a["node"]
+                return _uncached(a["node"])
     if app_id:
         key = app_id.lower().split(".")[-1]
         for a in apps:
             if key and key in a["name"].lower():
-                return a["node"]
+                return _uncached(a["node"])
     return None
 
 
