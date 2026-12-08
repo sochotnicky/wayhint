@@ -7,6 +7,11 @@ Press a key and labels appear over the buttons, fields and links of the focused
 window. Type a label to focus or activate that element. No mouse, and no pixel
 guessing, because the targets come from the app's own widget tree.
 
+<p align="center">
+  <img src="docs/screenshots/easyeffects.png" width="480"
+       alt="wayhint labels over EasyEffects (Qt): yellow for clickable elements, blue for text fields">
+</p>
+
 ## Compositors
 
 Only niri is supported so far. Everything compositor-specific lives in
