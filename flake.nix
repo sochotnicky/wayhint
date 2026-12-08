@@ -9,6 +9,15 @@
       forAll = f: nixpkgs.lib.genAttrs systems (s: f nixpkgs.legacyPackages.${s});
     in
     {
+      packages = forAll (pkgs: rec {
+        wayhint = pkgs.callPackage ./package.nix { };
+        default = wayhint;
+      });
+
+      overlays.default = final: prev: {
+        wayhint = final.callPackage ./package.nix { };
+      };
+
       devShells = forAll (pkgs:
         let
           python = pkgs.python3.withPackages (ps: [ ps.pygobject3 ps.pycairo ]);

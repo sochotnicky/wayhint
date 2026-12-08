@@ -64,11 +64,24 @@ hits `--max-nodes`, it falls back to AT-SPI Collection, when the app supports
 it. Add `--collection` to force Collection. `-v` shows which method ran and
 how long it took. See `TODO.md` for what's planned.
 
-niri bind (until wayhint is packaged in the flake):
+## Installing (Nix)
+
+The flake exports `packages.<system>.default` (built from `package.nix`) and
+`overlays.default`:
+
+```sh
+nix run /data/projects/wayhint -- pick --delay 2 -v   # try without installing
+```
+
+The package wraps `wayhint` with the GObject typelibs and preloads
+gtk4-layer-shell, so it starts without `nix develop`. `niri` isn't bundled, so
+`niri msg` always matches the running compositor.
+
+niri bind:
 
 ```kdl
 binds {
-    Mod+F { spawn "sh" "-c" "cd /data/projects/wayhint && nix develop -c python -m wayhint pick"; }
+    Mod+F { spawn "wayhint" "pick"; }
 }
 ```
 

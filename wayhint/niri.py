@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from dataclasses import dataclass
 
@@ -13,12 +14,15 @@ class NiriError(RuntimeError):
 
 def _msg(*args: str):
     try:
+        # Don't pass our gtk4-layer-shell LD_PRELOAD on to `niri msg`.
+        env = {k: v for k, v in os.environ.items() if k != "LD_PRELOAD"}
         proc = subprocess.run(
             ["niri", "msg", "--json", *args],
             capture_output=True,
             text=True,
             check=True,
             timeout=2,
+            env=env,
         )
     except FileNotFoundError as e:
         raise NiriError("`niri` not found in PATH") from e

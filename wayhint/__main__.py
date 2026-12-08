@@ -22,7 +22,15 @@ import time
 
 
 def _ensure_layer_shell_preload() -> None:
-    """gtk4-layer-shell must be loaded before libwayland-client; re-exec with LD_PRELOAD."""
+    """gtk4-layer-shell must be loaded before libwayland-client; re-exec with LD_PRELOAD.
+
+    The Nix package's wrapper already sets LD_PRELOAD and WAYHINT_PRELOADED=1, so
+    the re-exec only happens when running from a checkout.
+    """
+    # Our overlay draws everything itself; skip the user's GTK theme (avoids theme
+    # warnings). Must be set before GTK initialises.
+    if not os.environ.get("WAYHINT_KEEP_THEME"):
+        os.environ["GTK_THEME"] = "Adwaita"
     if os.environ.get("WAYHINT_PRELOADED"):
         return
     lib = os.environ.get("WAYHINT_LAYER_SHELL_LIB") or ctypes.util.find_library(
@@ -34,10 +42,6 @@ def _ensure_layer_shell_preload() -> None:
     env = dict(os.environ)
     env["LD_PRELOAD"] = f"{lib} {env.get('LD_PRELOAD', '')}".strip()
     env["WAYHINT_PRELOADED"] = "1"
-    # Our overlay draws everything itself; skip the user's GTK theme (avoids theme warnings).
-    env.setdefault("WAYHINT_KEEP_THEME", "")
-    if not env["WAYHINT_KEEP_THEME"]:
-        env["GTK_THEME"] = "Adwaita"
     os.execve(sys.executable, [sys.executable, *sys.orig_argv[1:]], env)
 
 
