@@ -78,7 +78,7 @@ def scan(origin_override: tuple[float, float] | None = None, max_nodes: int = 80
         while not stats.docs and time.monotonic() < deadline:
             time.sleep(0.15)
             cands, stats = gather()
-    cal, notes = calibrate(fext, win.size, out.scale, stats.docs)
+    cal, notes = calibrate(fext, win.size, out.scale, stats.docs, chromium=chromium)
     if chromium and not stats.docs:
         notes.append("Chromium app exposes no web document (tree didn't wake up); "
                      "try starting it with --force-renderer-accessibility")

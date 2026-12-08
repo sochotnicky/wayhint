@@ -28,7 +28,8 @@ def _close(a: float, b: float, tol: float = 0.03) -> bool:
     return b != 0 and abs(a / b - 1.0) <= tol
 
 
-def calibrate(frame_ext, win_size, output_scale: float, docs: list) -> tuple[Calibration, list[str]]:
+def calibrate(frame_ext, win_size, output_scale: float, docs: list,
+              chromium: bool = True) -> tuple[Calibration, list[str]]:
     """Find the web-content scale and the surface -> visual window margin.
 
     Scale: a web document as wide as the window at the output scale means web
@@ -36,7 +37,10 @@ def calibrate(frame_ext, win_size, output_scale: float, docs: list) -> tuple[Cal
     Margin: from that document only if it also fills the window's height (it
     then starts at the visual corner, as in Mattermost). Apps with native chrome
     above the web view (Slack's menu bar) don't, so the margin then comes from
-    the frame: its extra width/height over the niri window, split evenly.
+    the frame: its extra width/height over the niri window, split evenly, plus
+    the frame's own position (Firefox reports its frame at e.g. (26, 23)).
+    Only Chromium apps report web content in physical px, so only they need the
+    document checks.
     """
     notes: list[str] = []
     ww, wh = win_size
@@ -44,10 +48,10 @@ def calibrate(frame_ext, win_size, output_scale: float, docs: list) -> tuple[Cal
 
     if frame_ext and ww:
         fx, fy, fw, fh = frame_ext
-        cal.margin = ((fw - ww) / 2 - fx, (fh - wh) / 2 - fy)
+        cal.margin = (fx + (fw - ww) / 2, fy + (fh - wh) / 2)
         cal.source = "frame"
 
-    if not (docs and ww):
+    if not (chromium and docs and ww):
         return cal, notes
 
     for dx, dy, dw, dh in docs:

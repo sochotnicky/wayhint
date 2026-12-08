@@ -8,6 +8,9 @@
       So the walk is the default; Collection runs only when the walk is capped, or with
       `--collection`. Re-measure on a big Slack workspace.
 - [x] Shift+label (AT-SPI `showContextMenu`) opens context menus in Signal.
+- [ ] Slack ignores the AT-SPI click on sidebar items, but the click focuses the item, so
+      label + Enter works. Kept manual for now. If it gets annoying: focus + Enter /
+      Shift+F10 via wtype, per-app table + `--via` (draft exists, not merged).
 - [ ] Mattermost: `showContextMenu` reports success but no menu appears, although a real
       right-click shows one (Select All / Copy Link / Open in new tab…). Fallbacks to try:
       focus + Shift+F10 via `wtype` (virtual keyboard, no root), else a real right-click
@@ -17,6 +20,11 @@
 
 ## Next
 - [ ] Overlapping labels: layers toggled with Space (as in hints), or nudge labels apart.
+- [ ] Labels cover the start of element text (e.g. "FQtus Reporter"): place them left of /
+      above the element when there's room, make them translucent, or show the full name
+      of the element being typed.
+- [ ] Firefox: labels shifted by a constant offset (~45 px right, ~15–20 px down). Check
+      `probe` header after the frame-based margin fix.
 - [ ] Packaging: `package.nix` written (wrapGAppsHook4, LD_PRELOAD in the wrapper, no
       re-exec); flake.nix to paste by hand. Then wire into homelab: flake input,
       home.packages, niri bind, `ACCESSIBILITY_ENABLED=1` in session variables.
@@ -42,6 +50,8 @@
   tree wake-up, Electron web-content scale + shadow margin calibration.
 
 ## Findings worth remembering
+- Margin: use the web document only if it fills the whole window (Mattermost). Slack has a
+  native menu bar above its web view, so its margin comes from the frame (even split).
 - Chromium on Linux: registers with AT-SPI at startup if `ACCESSIBILITY_ENABLED=1`
   (or the bus `IsEnabled` flag) is set; it builds the web tree lazily once a client calls
   GetAttributes/GetRelationSet. wayhint does that, so no `--force-renderer-accessibility`.
