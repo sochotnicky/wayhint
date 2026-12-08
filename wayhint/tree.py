@@ -97,6 +97,18 @@ NOISE_ROLES = {"landmark", "document web", "document frame", "panel", "section",
 WRAPPER_ACTIONS = {"clickAncestor", "showContextMenu"}
 
 
+REAL_ACTIONS = {"press", "click", "jump", "activate", "open", "toggle", "select", "doDefault"}
+
+
+def _score(actions: list[str], editable: bool) -> int:
+    """Prefer, among elements with identical boxes, the one that actually does something."""
+    if editable:
+        return 3
+    if any(a in REAL_ACTIONS for a in actions):
+        return 2
+    return 0 if "clickAncestor" in actions else 1
+
+
 def _is_noise(role_name: str, actions: list[str]) -> bool:
     """Elements that are only 'clickable' because an ancestor is, or are big containers."""
     if role_name in ("landmark", "document web", "document frame"):
@@ -173,7 +185,7 @@ def collect(
     t0 = time.monotonic()
     stats = Stats()
     cands: list[Candidate] = []
-    seen_rects: set[tuple[int, int, int, int]] = set()
+    seen_rects: dict[tuple[int, int, int, int], int] = {}  # rect -> index in cands
     stack = [(frame, 0, False)]
 
     while stack:
@@ -213,24 +225,31 @@ def collect(
                 acts = actions if actions is not None else _actions(node)
                 if inside and _is_noise(role_name, acts):
                     stats.dropped_noise += 1
-                elif inside and ext not in seen_rects:
-                    seen_rects.add(ext)
-                    cands.append(
-                        Candidate(
-                            role=role_name,
-                            name=(_safe(node.get_name, "") or "").strip(),
-                            x=x,
-                            y=y,
-                            w=w,
-                            h=h,
-                            actions=acts,
-                            editable=editable,
-                            focusable=focusable,
-                            depth=depth,
-                            in_web=in_web,
-                            node=node,
-                        )
+                elif inside:
+                    cand = Candidate(
+                        role=role_name,
+                        name=(_safe(node.get_name, "") or "").strip(),
+                        x=x,
+                        y=y,
+                        w=w,
+                        h=h,
+                        actions=acts,
+                        editable=editable,
+                        focusable=focusable,
+                        depth=depth,
+                        in_web=in_web,
+                        node=node,
                     )
+                    idx = seen_rects.get(ext)
+                    if idx is None:
+                        seen_rects[ext] = len(cands)
+                        cands.append(cand)
+                    else:
+                        old = cands[idx]
+                        if _score(acts, editable) > _score(old.actions, old.editable):
+                            if not cand.name:
+                                cand.name = old.name
+                            cands[idx] = cand
 
         if depth < max_depth:
             n = _safe(node.get_child_count, 0) or 0

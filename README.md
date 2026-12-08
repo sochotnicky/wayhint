@@ -24,8 +24,9 @@ output.
 
 - [x] **M1: probe.** Match the niri window to its AT-SPI frame, collect
   candidates, and draw debug boxes to check alignment.
-- [ ] **M2: picker.** Hint labels, type to select, `grab_focus()` /
-  `do_action()`, with a `ydotool` click as fallback.
+- [x] **M2: picker.** `wayhint pick`: hint labels, type to select,
+  `do_action()` (press/click/jump/…) or `grab_focus()` for text fields.
+  Still to do: a real-click fallback for elements with no usable action.
 - [ ] **M3: fuzzy filter.** Type the element's name instead of the label.
 - [ ] **M4: polish.** Per-toolkit offset calibration, popups and menus, caching,
   config file.
@@ -44,16 +45,35 @@ python -m wayhint --list-apps
 layout info in IPC. The click fallback (M2) will also need `ydotool`.
 
 niri must be started via `niri-session` or a display manager, so the AT-SPI
-bus is running.
+bus is running. Tiled windows need a niri build newer than 26.04 (niri#4711);
+26.04 reports positions only for floating windows.
 
-## Usage (M1)
+## Picker
+
+```sh
+python -m wayhint pick --delay 2 -v   # from a terminal: focus the target within 2s
+```
+
+Type a label to press or click the element. Text fields get focus. Hold
+Shift on the last key to only focus the element. Backspace undoes a key, Esc
+cancels. Yellow labels are clickable elements and blue labels are text fields.
+
+niri bind (until wayhint is packaged in the flake):
+
+```kdl
+binds {
+    Mod+F { spawn "sh" "-c" "cd /data/projects/wayhint && nix develop -c python -m wayhint pick"; }
+}
+```
+
+## Diagnostics
 
 ```sh
 cd /data/projects/wayhint
-python -m wayhint --list-apps           # which apps expose a tree?
-python -m wayhint --delay 3             # focus the target within 3s, then read the table
-python -m wayhint --delay 3 --show      # draw boxes over it (any key closes)
-python -m wayhint --delay 3 --tree 8    # dump the raw tree
+python -m wayhint probe --list-apps         # which apps expose a tree?
+python -m wayhint probe --delay 3           # focus the target within 3s, then read the table
+python -m wayhint probe --delay 3 --show    # draw boxes over it (any key closes)
+python -m wayhint probe --delay 3 --tree 8  # dump the raw tree
 ```
 
 In the overlay, red boxes are actionable elements and blue boxes are editable

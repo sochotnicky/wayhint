@@ -1,7 +1,10 @@
-"""Debug overlay: a fullscreen transparent layer-shell surface drawing boxes + labels.
+"""Fullscreen transparent layer-shell overlay, in two modes:
 
-Requires gtk4-layer-shell, which must be LD_PRELOADed before libwayland-client
-when used from Python; __main__ handles the re-exec.
+* debug: numbered boxes, any key closes (used by `wayhint probe --show`);
+* pick:  hint labels; type to narrow, Backspace to undo, Esc to cancel.
+         Hold Shift on the last key to only focus the element.
+
+Requires gtk4-layer-shell LD_PRELOADed before libwayland-client (handled in __main__).
 """
 
 from __future__ import annotations
@@ -10,6 +13,7 @@ from dataclasses import dataclass
 
 import gi
 
+gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gtk4LayerShell", "1.0")
 from gi.repository import Gdk, Gtk  # noqa: E402
@@ -26,9 +30,14 @@ class Box:
     editable: bool = False
 
 
+@dataclass
+class Choice:
+    label: str
+    focus_only: bool
+
+
 def _find_monitor(name: str):
-    display = Gdk.Display.get_default()
-    monitors = display.get_monitors()
+    monitors = Gdk.Display.get_default().get_monitors()
     for i in range(monitors.get_n_items()):
         m = monitors.get_item(i)
         if m.get_connector() == name:
@@ -48,32 +57,69 @@ def _transparent_css():
     )
 
 
-def _draw(_area, cr, _w, _h, boxes: list[Box]):
-    cr.select_font_face("monospace", 0, 1)  # normal slant, bold
+class _State:
+    def __init__(self, boxes, mode, alphabet, show_boxes):
+        self.boxes = boxes
+        self.mode = mode
+        self.alphabet = alphabet
+        self.show_boxes = show_boxes
+        self.typed = ""
+        self.result: Choice | None = None
+
+
+def _draw_debug(cr, st: _State):
+    cr.select_font_face("monospace", 0, 1)
     cr.set_font_size(12)
-    for b in boxes:
-        # outline
-        if b.editable:
-            cr.set_source_rgba(0.2, 0.6, 1.0, 0.9)
-        else:
-            cr.set_source_rgba(1.0, 0.3, 0.3, 0.9)
+    for b in st.boxes:
+        cr.set_source_rgba(*((0.2, 0.6, 1.0, 0.9) if b.editable else (1.0, 0.3, 0.3, 0.9)))
         cr.set_line_width(1.5)
         cr.rectangle(b.x, b.y, b.w, b.h)
         cr.stroke()
-        # label
-        ext = cr.text_extents(b.label)
-        pad = 3
-        lw, lh = ext.width + 2 * pad, 16
-        cr.set_source_rgba(1.0, 0.85, 0.1, 0.95)
-        cr.rectangle(b.x, b.y, lw, lh)
-        cr.fill()
-        cr.set_source_rgba(0, 0, 0, 1)
-        cr.move_to(b.x + pad - ext.x_bearing, b.y + 12)
-        cr.show_text(b.label)
+        _pill(cr, b.x, b.y, "", b.label)
 
 
-def show(output_name: str, boxes: list[Box]) -> None:
-    """Block until any key is pressed."""
+def _pill(cr, x, y, done: str, rest: str, editable=False):
+    text = done + rest
+    ext = cr.text_extents(text)
+    pad, h = 4, 18
+    w = ext.x_advance + 2 * pad
+    if editable:
+        cr.set_source_rgba(0.55, 0.8, 1.0, 0.97)
+    else:
+        cr.set_source_rgba(1.0, 0.85, 0.1, 0.97)
+    cr.rectangle(x, y, w, h)
+    cr.fill()
+    cr.set_source_rgba(0, 0, 0, 0.8)
+    cr.set_line_width(1)
+    cr.rectangle(x + 0.5, y + 0.5, w - 1, h - 1)
+    cr.stroke()
+    cr.move_to(x + pad, y + 13)
+    if done:
+        cr.set_source_rgba(0.45, 0.35, 0.0, 1)
+        cr.show_text(done)
+    cr.set_source_rgba(0, 0, 0, 1)
+    cr.show_text(rest)
+
+
+def _draw_pick(cr, width, height, st: _State):
+    cr.select_font_face("monospace", 0, 1)
+    cr.set_font_size(13)
+    for b in st.boxes:
+        if not b.label.startswith(st.typed):
+            continue
+        if st.show_boxes:
+            cr.set_source_rgba(1.0, 0.85, 0.1, 0.6)
+            cr.set_line_width(1)
+            cr.rectangle(b.x, b.y, b.w, b.h)
+            cr.stroke()
+        x = min(max(b.x, 0), width - 40)
+        y = min(max(b.y, 0), height - 18)
+        _pill(cr, x, y, st.typed.upper(), b.label[len(st.typed):].upper(), b.editable)
+
+
+def run(output_name: str, boxes: list[Box], mode: str = "pick",
+        alphabet: str = "", show_boxes: bool = False) -> Choice | None:
+    st = _State(boxes, mode, alphabet, show_boxes)
     app = Gtk.Application()
 
     def on_activate(app):
@@ -91,13 +137,38 @@ def show(output_name: str, boxes: list[Box]) -> None:
             LS.set_monitor(win, mon)
 
         area = Gtk.DrawingArea()
-        area.set_draw_func(_draw, boxes)
+
+        def draw(_a, cr, w, h, _d):
+            if st.mode == "debug":
+                _draw_debug(cr, st)
+            else:
+                _draw_pick(cr, w, h, st)
+
+        area.set_draw_func(draw, None)
         win.set_child(area)
 
         keys = Gtk.EventControllerKey()
 
-        def on_key(_c, _keyval, _keycode, _state):
-            app.quit()
+        def on_key(_c, keyval, _keycode, state):
+            if st.mode == "debug":
+                app.quit()
+                return True
+            name = Gdk.keyval_name(keyval) or ""
+            if name == "Escape":
+                app.quit()
+            elif name == "BackSpace":
+                st.typed = st.typed[:-1]
+                area.queue_draw()
+            elif len(name) == 1 and name.lower() in st.alphabet:
+                nxt = st.typed + name.lower()
+                matches = [b for b in st.boxes if b.label.startswith(nxt)]
+                if len(matches) == 1 and matches[0].label == nxt:
+                    shift = bool(state & Gdk.ModifierType.SHIFT_MASK)
+                    st.result = Choice(nxt, focus_only=shift)
+                    app.quit()
+                elif matches:
+                    st.typed = nxt
+                    area.queue_draw()
             return True
 
         keys.connect("key-pressed", on_key)
@@ -106,3 +177,9 @@ def show(output_name: str, boxes: list[Box]) -> None:
 
     app.connect("activate", on_activate)
     app.run([])
+    return st.result
+
+
+def show(output_name: str, boxes: list[Box]) -> None:
+    """Debug mode: draw numbered boxes until any key is pressed."""
+    run(output_name, boxes, mode="debug")

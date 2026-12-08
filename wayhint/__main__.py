@@ -1,9 +1,13 @@
-"""wayhint probe — milestone 1: check that AT-SPI + niri coordinates line up.
+"""wayhint — Vimium-style keyboard hints over AT-SPI for niri.
 
-    python -m wayhint --list-apps
-    python -m wayhint --delay 3            # focus the target app, then read the table
-    python -m wayhint --delay 3 --show     # also draw boxes over the window (any key closes)
-    python -m wayhint --delay 3 --tree 6   # dump the raw accessibility tree
+    wayhint pick                       # hint labels over the focused window; type one
+    wayhint pick --delay 2             # (from a terminal) time to focus the target first
+    wayhint probe --list-apps          # which apps expose an accessibility tree
+    wayhint probe --delay 3 [--show]   # table of candidates (+ debug boxes)
+    wayhint probe --delay 3 --tree 8   # raw tree dump
+
+In `pick`: type the label to press/click the element (text fields get focus),
+Shift on the last key = focus only, Backspace = undo, Esc = cancel.
 """
 
 from __future__ import annotations
@@ -25,31 +29,69 @@ def _ensure_layer_shell_preload() -> None:
     )
     if not lib:
         sys.exit("wayhint: gtk4-layer-shell not found; install it or set "
-                 "WAYHINT_LAYER_SHELL_LIB to the .so path (needed for --show)")
+                 "WAYHINT_LAYER_SHELL_LIB to the .so path")
     env = dict(os.environ)
     env["LD_PRELOAD"] = f"{lib} {env.get('LD_PRELOAD', '')}".strip()
     env["WAYHINT_PRELOADED"] = "1"
+    # Our overlay draws everything itself; skip the user's GTK theme (avoids theme warnings).
+    env.setdefault("WAYHINT_KEEP_THEME", "")
+    if not env["WAYHINT_KEEP_THEME"]:
+        env["GTK_THEME"] = "Adwaita"
     os.execve(sys.executable, [sys.executable, *sys.orig_argv[1:]], env)
 
 
-def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(prog="wayhint", description=__doc__,
-                                formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--delay", type=float, default=0.0,
-                   help="seconds to wait before probing (time to focus the target window)")
-    p.add_argument("--show", action="store_true", help="draw debug boxes in an overlay")
-    p.add_argument("--json", action="store_true", help="print candidates as JSON")
-    p.add_argument("--tree", type=int, metavar="DEPTH", help="dump the raw tree to DEPTH")
-    p.add_argument("--list-apps", action="store_true", help="list apps registered with AT-SPI")
-    p.add_argument("--max-nodes", type=int, default=8000)
-    p.add_argument("--origin", metavar="X,Y",
-                   help="override the window's output-local position (logical px)")
-    args = p.parse_args(argv)
+def _origin(arg: str | None):
+    if not arg:
+        return None
+    x, y = (float(v) for v in arg.split(","))
+    return (x, y)
 
+
+def cmd_pick(args) -> int:
+    _ensure_layer_shell_preload()
+    from . import act, overlay
+    from .scan import ScanError, print_header, scan
+
+    if args.delay:
+        time.sleep(args.delay)
+    t0 = time.monotonic()
+    try:
+        s = scan(_origin(args.origin), args.max_nodes)
+    except ScanError as e:
+        print(f"wayhint: {e}", file=sys.stderr)
+        return 2
+    if args.verbose:
+        print_header(s)
+        print(f"scan total  : {(time.monotonic() - t0) * 1000:.0f}ms", file=sys.stderr)
+    elif not s.origin_known:
+        print(f"wayhint: {s.notes[-1]}", file=sys.stderr)
+    if not s.items:
+        print("wayhint: nothing to hint in this window", file=sys.stderr)
+        return 1
+
+    labels = act.make_labels(len(s.items), args.alphabet)
+    ox, oy = s.origin
+    boxes = [overlay.Box(lbl, ox + it.x, oy + it.y, it.w, it.h, it.cand.editable)
+             for lbl, it in zip(labels, s.items)]
+    choice = overlay.run(s.out.name, boxes, mode="pick", alphabet=args.alphabet,
+                         show_boxes=args.boxes)
+    if choice is None:
+        return 130
+
+    item = s.items[labels.index(choice.label)]
+    time.sleep(0.05)  # let keyboard focus return to the app
+    what = act.activate(item.cand.node, item.cand.editable, choice.focus_only)
+    if args.verbose:
+        print(f"chosen      : {choice.label} -> {item.cand.role} {item.cand.name!r}: {what}",
+              file=sys.stderr)
+    return 0
+
+
+def cmd_probe(args) -> int:
     if args.show:
         _ensure_layer_shell_preload()
-
-    from . import niri, tree  # imported after possible re-exec
+    from . import tree
+    from .scan import ScanError, print_header, scan
 
     if args.list_apps:
         for a in tree.list_apps():
@@ -61,88 +103,83 @@ def main(argv: list[str] | None = None) -> int:
         print(f"wayhint: focus the target window, probing in {args.delay:g}s…", file=sys.stderr)
         time.sleep(args.delay)
 
-    win = niri.focused_window()
-    out = niri.focused_output()
-    print(f"niri window : id={win.id} app_id={win.app_id} pid={win.pid} "
-          f"floating={win.is_floating}", file=sys.stderr)
-    print(f"              title={win.title!r}", file=sys.stderr)
-    print(f"              origin(output-local)={win.origin} size={win.size}", file=sys.stderr)
-    print(f"niri output : {out.name} logical={out.width}x{out.height}+{out.x}+{out.y} "
-          f"scale={out.scale}", file=sys.stderr)
-
-    app = tree.find_app(win.pid, win.app_id)
-    if app is None:
-        print("AT-SPI: no app matches this window's pid/app_id. Run --list-apps; "
-              "Electron apps need --force-renderer-accessibility.", file=sys.stderr)
-        return 2
-    frame = tree.find_frame(app, win.title)
-    if frame is None:
-        print("AT-SPI: app has no windows exposed.", file=sys.stderr)
-        return 2
-
-    fext = tree.frame_extents(frame)
-    print(f"AT-SPI frame: {frame.get_name()!r} extents(WINDOW)={fext}", file=sys.stderr)
-    if fext and (fext[0], fext[1]) != (0, 0):
-        print("  ! frame origin isn't 0,0 in WINDOW coords — likely a CSD/shadow offset",
-              file=sys.stderr)
-    if fext and win.size[0] and (fext[2], fext[3]) != tuple(win.size):
-        print(f"  ! frame size {fext[2]}x{fext[3]} != niri window size "
-              f"{win.size[0]}x{win.size[1]}", file=sys.stderr)
-
     if args.tree is not None:
+        from . import niri
+        win = niri.focused_window()
+        app = tree.find_app(win.pid, win.app_id)
+        frame = app and tree.find_frame(app, win.title)
+        if not frame:
+            print("wayhint: no AT-SPI frame for the focused window", file=sys.stderr)
+            return 2
         tree.dump_tree(frame, args.tree)
         return 0
 
-    cands, stats = tree.collect(frame, bounds=win.size, max_nodes=args.max_nodes)
-    print(f"walk        : visited={stats.visited} pruned_hidden={stats.pruned_hidden} "
-          f"noise={stats.dropped_noise} capped={stats.capped} candidates={len(cands)} "
-          f"took={stats.seconds * 1000:.0f}ms", file=sys.stderr)
-
-    from .calib import calibrate
-    cal, notes = calibrate(fext, win.size, out.scale, stats.docs)
-    print(f"calibration : web_scale={cal.web_scale:g} margin={cal.margin} ({cal.source})",
-          file=sys.stderr)
-    for n in notes:
-        print(f"  ! {n}", file=sys.stderr)
-
-    if args.origin:
-        ox, oy = (float(v) for v in args.origin.split(","))
-    elif win.origin is not None:
-        ox, oy = win.origin
-    else:
-        ox, oy = 0.0, 0.0
-        print("  ! niri gave no window position; overlay is relative to the output corner. "
-              "Use --origin X,Y to test.", file=sys.stderr)
-        print(f"    niri layout: {json.dumps(win.raw.get('layout'))}", file=sys.stderr)
-
-    ww, wh = win.size
-    rows = []
-    for c in cands:
-        x, y, w, h = cal.to_window(c.x, c.y, c.w, c.h, c.in_web)
-        if ww and (x >= ww or y >= wh or x + w <= 0 or y + h <= 0):
-            continue  # outside the visible window
-        rows.append((c, (x, y, w, h)))
+    try:
+        s = scan(_origin(args.origin), args.max_nodes)
+    except ScanError as e:
+        print(f"wayhint: {e}", file=sys.stderr)
+        return 2
+    print_header(s)
+    ox, oy = s.origin
 
     if args.json:
         print(json.dumps([
-            {"i": i, "role": c.role, "name": c.name, "raw": [c.x, c.y, c.w, c.h],
-             "window": [round(v, 1) for v in r], "output": [ox + r[0], oy + r[1], r[2], r[3]],
-             "in_web": c.in_web, "actions": c.actions, "editable": c.editable,
-             "focusable": c.focusable, "depth": c.depth}
-            for i, (c, r) in enumerate(rows)
+            {"i": i, "role": it.cand.role, "name": it.cand.name,
+             "raw": [it.cand.x, it.cand.y, it.cand.w, it.cand.h],
+             "window": [round(v, 1) for v in (it.x, it.y, it.w, it.h)],
+             "output": [ox + it.x, oy + it.y, it.w, it.h], "in_web": it.cand.in_web,
+             "actions": it.cand.actions, "editable": it.cand.editable}
+            for i, it in enumerate(s.items)
         ], indent=2))
     else:
-        for i, (c, (x, y, w, h)) in enumerate(rows):
+        for i, it in enumerate(s.items):
+            c = it.cand
             print(f"{i:>4} {c.role[:14]:<14} {'W' if c.in_web else 'N'} "
-                  f"win=({x:>7.1f},{y:>7.1f},{w:>5.0f}x{h:<5.0f}) "
+                  f"win=({it.x:>7.1f},{it.y:>7.1f},{it.w:>5.0f}x{it.h:<5.0f}) "
                   f"{'E' if c.editable else ' '}{'F' if c.focusable else ' '} "
                   f"{c.name[:40]!r} {','.join(c.actions)[:30]}")
 
     if args.show:
         from .overlay import Box, show
-        show(out.name, [Box(str(i), ox + x, oy + y, w, h, c.editable)
-                        for i, (c, (x, y, w, h)) in enumerate(rows)])
+        show(s.out.name, [Box(str(i), ox + it.x, oy + it.y, it.w, it.h, it.cand.editable)
+                          for i, it in enumerate(s.items)])
     return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    from .act import DEFAULT_ALPHABET
+
+    argv = sys.argv[1:] if argv is None else argv
+    # backwards compat: `wayhint --show` etc. means `wayhint probe ...`
+    if not argv or (argv[0].startswith("-") and argv[0] not in ("-h", "--help")):
+        argv = ["probe", *argv]
+
+    p = argparse.ArgumentParser(prog="wayhint", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--delay", type=float, default=0.0,
+                        help="seconds to wait first (time to focus the target window)")
+    common.add_argument("--origin", metavar="X,Y",
+                        help="override the window's output-local position (logical px)")
+    common.add_argument("--max-nodes", type=int, default=8000)
+
+    pk = sub.add_parser("pick", parents=[common], help="show hints and act on the choice")
+    pk.add_argument("--alphabet", default=DEFAULT_ALPHABET, help="hint characters")
+    pk.add_argument("--boxes", action="store_true", help="also outline each target")
+    pk.add_argument("-v", "--verbose", action="store_true", help="diagnostics on stderr")
+    pk.set_defaults(func=cmd_pick)
+
+    pr = sub.add_parser("probe", parents=[common], help="diagnostics")
+    pr.add_argument("--show", action="store_true", help="draw debug boxes in an overlay")
+    pr.add_argument("--json", action="store_true", help="print candidates as JSON")
+    pr.add_argument("--tree", type=int, metavar="DEPTH", help="dump the raw tree to DEPTH")
+    pr.add_argument("--list-apps", action="store_true", help="list apps registered with AT-SPI")
+    pr.set_defaults(func=cmd_probe)
+
+    args = p.parse_args(argv)
+    return args.func(args)
 
 
 if __name__ == "__main__":
