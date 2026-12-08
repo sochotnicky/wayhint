@@ -23,8 +23,9 @@
 - [ ] Labels cover the start of element text (e.g. "FQtus Reporter"): place them left of /
       above the element when there's room, make them translucent, or show the full name
       of the element being typed.
-- [ ] Firefox: labels shifted by a constant offset (~45 px right, ~15–20 px down). Check
-      `probe` header after the frame-based margin fix.
+- [x] Firefox: labels were shifted by its frame offset (fixed: add the frame position).
+- [x] Feishin: web content at 2x (app zoom on top of output scale 1.5); scale is now
+      measured from a full-width web document when it exceeds the output scale.
 - [ ] Packaging: `package.nix` written (wrapGAppsHook4, LD_PRELOAD in the wrapper, no
       re-exec); flake.nix to paste by hand. Then wire into homelab: flake input,
       home.packages, niri bind, `ACCESSIBILITY_ENABLED=1` in session variables.
@@ -50,8 +51,12 @@
   tree wake-up, Electron web-content scale + shadow margin calibration.
 
 ## Findings worth remembering
-- Margin: use the web document only if it fills the whole window (Mattermost). Slack has a
-  native menu bar above its web view, so its margin comes from the frame (even split).
+- Calibration per app (output scale 1.5):
+  - Mattermost: web doc fills the window -> scale 1.5, margin from the doc (16/10).
+  - Slack: native menu bar above the web view -> scale 1.5 from doc width, margin
+    from the frame (22/22).
+  - Feishin: web doc at 2x (app zoom 1.33) -> scale measured from doc width.
+  - Firefox: everything logical; frame reported at (26, 23) -> margin = frame position.
 - Chromium on Linux: registers with AT-SPI at startup if `ACCESSIBILITY_ENABLED=1`
   (or the bus `IsEnabled` flag) is set; it builds the web tree lazily once a client calls
   GetAttributes/GetRelationSet. wayhint does that, so no `--force-renderer-accessibility`.
