@@ -55,16 +55,29 @@ def calibrate(frame_ext, win_size, output_scale: float, docs: list,
         return cal, notes
 
     for dx, dy, dw, dh in docs:
-        for s in (output_scale, 1.0):
-            if _close(dw / s, ww):
-                cal.web_scale = s
-                if _close(dh / s, wh):
-                    cal.margin = (dx / s, dy / s)
-                    cal.source = f"document {dw}x{dh} @ scale {s:g}"
-                else:
-                    cal.source = f"frame; web scale {s:g} from document {dw}x{dh}"
-                return cal, notes
+        measured = dw / ww
+        if _close(measured, output_scale):
+            scale = output_scale
+        elif _close(measured, 1.0):
+            scale = 1.0
+        elif measured > output_scale:
+            # App zoom on top of the output scale (Feishin: 2.0 at output 1.5).
+            # A narrower doc would come out *below* the output scale, so it can't
+            # be mistaken for this.
+            scale = measured
+            notes.append(f"web scale {measured:.3g} measured from document "
+                         f"(app zoom {measured / output_scale:.3g}x)")
+        else:
+            continue  # doc narrower than the window; can't tell its scale
+        cal.web_scale = scale
+        if _close(dh / scale, wh):
+            cal.margin = (dx / scale, dy / scale)
+            cal.source = f"document {dw}x{dh} @ scale {scale:.3g}"
+        else:
+            cal.source = f"frame; web scale {scale:.3g} from document {dw}x{dh}"
+        return cal, notes
 
-    notes.append(f"web doc width {docs[0][2]} doesn't match window {ww} at scale 1 or "
-                 f"{output_scale:g}; web content may be misplaced")
+    cal.web_scale = output_scale
+    notes.append(f"no web document spans the window (first is {docs[0][2]} wide); "
+                 f"assuming web scale {output_scale:g}")
     return cal, notes
