@@ -35,9 +35,9 @@
 
 ## Blocked / upstream
 - Tiled windows need niri > 26.04 (niri#4711) for `tile_pos_in_workspace_view`.
-  niri from git (0a4060e) is built via the homelab overlay (`niri-src` input).
-  [ ] After the next login: `probe` on a tiled window shows an origin, `pick` places labels
-  correctly without `--origin` (also on a column scrolled into the middle of the strip).
+  Done: niri from git (0a4060e, homelab overlay via the `niri-src` input) places
+  hints correctly on tiled windows without `--origin`. Drop the overlay once a
+  niri release includes #4711.
 - Possible PRs to AlfredoSequeida/hints: `window_offset_in_tile` in `niri.py`, Chromium
   tree wake-up, Electron web-content scale + shadow margin calibration.
 
