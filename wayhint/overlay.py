@@ -2,7 +2,8 @@
 
 * debug: numbered boxes, any key closes (used by `wayhint probe --show`);
 * pick:  hint labels; type to narrow, Backspace to undo, Esc to cancel.
-         Hold Shift on the last key to only focus the element.
+         Modifier held on the last key: Shift = context menu (right click),
+         Ctrl = only focus the element.
 
 Requires gtk4-layer-shell LD_PRELOADed before libwayland-client (handled in __main__).
 """
@@ -33,7 +34,7 @@ class Box:
 @dataclass
 class Choice:
     label: str
-    focus_only: bool
+    mode: str  # act.PRIMARY / act.SECONDARY / act.FOCUS
 
 
 def _find_monitor(name: str):
@@ -163,8 +164,13 @@ def run(output_name: str, boxes: list[Box], mode: str = "pick",
                 nxt = st.typed + name.lower()
                 matches = [b for b in st.boxes if b.label.startswith(nxt)]
                 if len(matches) == 1 and matches[0].label == nxt:
-                    shift = bool(state & Gdk.ModifierType.SHIFT_MASK)
-                    st.result = Choice(nxt, focus_only=shift)
+                    if state & Gdk.ModifierType.CONTROL_MASK:
+                        mode = "focus"
+                    elif state & Gdk.ModifierType.SHIFT_MASK:
+                        mode = "secondary"
+                    else:
+                        mode = "primary"
+                    st.result = Choice(nxt, mode)
                     app.quit()
                 elif matches:
                     st.typed = nxt

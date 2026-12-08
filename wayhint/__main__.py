@@ -6,8 +6,9 @@
     wayhint probe --delay 3 [--show]   # table of candidates (+ debug boxes)
     wayhint probe --delay 3 --tree 8   # raw tree dump
 
-In `pick`: type the label to press/click the element (text fields get focus),
-Shift on the last key = focus only, Backspace = undo, Esc = cancel.
+In `pick`: type the label to press/click the element (text fields get focus).
+Hold Shift on the last key = context menu (right click), Ctrl = focus only.
+Backspace = undo, Esc = cancel.
 """
 
 from __future__ import annotations
@@ -80,7 +81,7 @@ def cmd_pick(args) -> int:
 
     item = s.items[labels.index(choice.label)]
     time.sleep(0.05)  # let keyboard focus return to the app
-    what = act.activate(item.cand.node, item.cand.editable, choice.focus_only)
+    what = act.activate(item.cand.node, item.cand.editable, choice.mode)
     if args.verbose:
         print(f"chosen      : {choice.label} -> {item.cand.role} {item.cand.name!r}: {what}",
               file=sys.stderr)

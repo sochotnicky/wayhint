@@ -54,9 +54,10 @@ bus is running. Tiled windows need a niri build newer than 26.04 (niri#4711);
 python -m wayhint pick --delay 2 -v   # from a terminal: focus the target within 2s
 ```
 
-Type a label to press or click the element. Text fields get focus. Hold
-Shift on the last key to only focus the element. Backspace undoes a key, Esc
-cancels. Yellow labels are clickable elements and blue labels are text fields.
+Type a label to press or click the element. Text fields get focus. Modifiers
+on the last key: **Shift** opens the element's context menu (right click),
+**Ctrl** only focuses it. Backspace undoes a key, Esc cancels. Yellow labels
+are clickable elements and blue labels are text fields.
 
 niri bind (until wayhint is packaged in the flake):
 

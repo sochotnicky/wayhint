@@ -9,7 +9,11 @@ PREFERRED_ACTIONS = [
     "press", "click", "jump", "activate", "open", "toggle", "select",
     "doDefault", "clickAncestor",
 ]
-NEVER_ACTIONS = {"showContextMenu"}
+# Context-menu actions: Chromium/Electron "showContextMenu", Qt "ShowMenu", others "menu".
+CONTEXT_ACTIONS = ["showContextMenu", "ShowMenu", "showMenu", "menu", "popup"]
+NEVER_ACTIONS = set(CONTEXT_ACTIONS)
+
+PRIMARY, SECONDARY, FOCUS = "primary", "secondary", "focus"
 
 
 def make_labels(n: int, alphabet: str = DEFAULT_ALPHABET) -> list[str]:
@@ -61,16 +65,43 @@ def _real_action_below(node, max_depth: int = 4):
     return None
 
 
-def activate(node, editable: bool, focus_only: bool = False) -> str:
-    """Do the sensible thing for this element. Returns a short description."""
-    if editable or focus_only:
-        return "focus" if _grab_focus(node) else "focus (failed)"
-
+def _action_names(node):
     try:
         act = node.get_action_iface()
         names = [act.get_action_name(i) for i in range(act.get_n_actions())] if act else []
     except Exception:
         act, names = None, []
+    return act, names
+
+
+def _context_menu(node) -> str:
+    """Open the element's context menu (the AT-SPI equivalent of a right click)."""
+    for target in (node, getattr(node, "get_parent", lambda: None)()):
+        if target is None:
+            continue
+        act, names = _action_names(target)
+        lower = [n.lower() for n in names]
+        for want in CONTEXT_ACTIONS:
+            if want.lower() in lower:
+                ok = act.do_action(lower.index(want.lower()))
+                where = "" if target is node else " (on parent)"
+                return f"context menu via {names[lower.index(want.lower())]}{where}" + (
+                    "" if ok else " (failed)")
+    return "no context-menu action (needs a real right click; see TODO)"
+
+
+def activate(node, editable: bool, mode: str = PRIMARY) -> str:
+    """Do the sensible thing for this element. Returns a short description.
+
+    mode: PRIMARY = press/click (text fields: focus), SECONDARY = context menu,
+    FOCUS = only move keyboard focus there.
+    """
+    if mode == SECONDARY:
+        return _context_menu(node)
+    if editable or mode == FOCUS:
+        return "focus" if _grab_focus(node) else "focus (failed)"
+
+    act, names = _action_names(node)
 
     if not any(a in names for a in _REAL):
         # Wrapper rows (Chromium "clickAncestor") often don't react; use the real
