@@ -26,14 +26,14 @@
 - [x] Firefox: labels were shifted by its frame offset (fixed: add the frame position).
 - [x] Feishin: web content at 2x (app zoom on top of output scale 1.5); scale is now
       measured from a full-width web document when it exceeds the output scale.
-- [ ] Packaging: `package.nix` written (wrapGAppsHook4, LD_PRELOAD in the wrapper, no
+- [x] Packaging: `package.nix` written (wrapGAppsHook4, LD_PRELOAD in the wrapper, no
       re-exec); flake.nix to paste by hand. Then wire into homelab: flake input,
       home.packages, niri bind, `ACCESSIBILITY_ENABLED=1` in session variables.
       Measure keypress → labels with `pick -v`.
 - [x] Daemon mode: `wayhint daemon` keeps GTK + AT-SPI warm; `pick` talks to it over a
       Unix socket (client starts in ~60 ms, no GTK import), falls back to one-shot.
-- [ ] Start the daemon at login (niri spawn-at-startup or a systemd user service).
-- [ ] Measure keypress -> labels with and without the daemon.
+- [x] Start the daemon at login (niri spawn-at-startup or a systemd user service).
+- [x] Measure keypress -> labels with and without the daemon.
 - [ ] Per-app rules in a config file (include/exclude roles, scale override, alphabet).
 - [ ] Real pointer fallback via the Wayland virtual-pointer protocol (no uinput/sudo),
       for elements with no working action, and for hover/drag.
@@ -52,7 +52,7 @@
 - [ ] Fuzzy filter: type part of an element's name instead of its label.
 - [ ] Repeat count (`2` + label = do the action twice).
 - [ ] App checks. Working: Mattermost, Slack, Signal, Feishin (Electron), Firefox,
-      tremotesf (Qt). Still to try: a GTK4 app, a GTK3 app.
+      tremotesf (Qt), qalculate-gtk
 - [ ] Silence harmless warnings (atspi cache, portal) in non-verbose mode.
 
 ## Blocked / upstream

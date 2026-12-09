@@ -45,21 +45,13 @@ output.
 - [ ] **M4: polish.** Per-toolkit offset calibration, popups and menus, caching,
   config file.
 
-## NixOS
-
-```sh
-git add -A          # flakes only see files tracked by git
-nix develop         # Python with PyGObject, typelibs, gtk4-layer-shell
-python -m wayhint --list-apps
-```
-
-## Requirements (Arch package names)
+## Requirements
 
 `python-gobject`, `at-spi2-core`, `gtk4`, `gtk4-layer-shell`, and `niri` with
 layout info in IPC. The click fallback (M2) will also need `ydotool`.
 
 niri must be started via `niri-session` or a display manager, so the AT-SPI
-bus is running. Tiled windows need a niri build newer than 26.04 (niri#4711);
+bus is running. Tiled windows need a niri build newer than 26.04 (http://github.com/niri-wm/niri/pull/4711);
 26.04 reports positions only for floating windows.
 
 ## Picker
@@ -102,7 +94,7 @@ The flake exports `packages.<system>.default` (built from `package.nix`) and
 `overlays.default`:
 
 ```sh
-nix run /data/projects/wayhint -- pick --delay 2 -v   # try without installing
+nix run github:sochotnicky/wayhint -- pick --delay 2 -v   # try without installing
 ```
 
 The package wraps `wayhint` with the GObject typelibs and preloads
