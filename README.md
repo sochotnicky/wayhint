@@ -54,6 +54,11 @@ niri must be started via `niri-session` or a display manager, so the AT-SPI
 bus is running. Tiled windows need a niri build newer than 26.04 (http://github.com/niri-wm/niri/pull/4711);
 26.04 reports positions only for floating windows.
 
+On NixOS you need `services.gnome.at-spi2-core.enable` for this to work with GTK
+apps. Your dbus also needs to advertise AT-SPI. You can manually enable by running:
+`busctl --user call org.a11y.Bus /org/a11y/bus org.freedesktop.DBus.Properties Set ssv org.a11y.Status IsEnabled b true`
+(only apps started after this will see it)
+
 ## Picker
 
 ```sh
