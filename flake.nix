@@ -1,5 +1,5 @@
 {
-  description = "wayhint: Vimium-style keyboard hints over AT-SPI for niri/Wayland";
+  description = "wayhint: Vimium-style keyboard hints over AT-SPI for niri/sway (Wayland)";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 

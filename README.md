@@ -1,6 +1,6 @@
 # wayhint
 
-Vimium-style keyboard hints for desktop apps on niri (Wayland), driven by the
+Vimium-style keyboard hints for desktop apps on niri and sway (Wayland), driven by the
 AT-SPI accessibility tree.
 
 Press a key and labels appear over the buttons, fields and links of the focused
@@ -14,7 +14,7 @@ guessing, because the targets come from the app's own widget tree.
 
 ## Compositors
 
-Only niri is supported so far. Everything compositor-specific lives in
+niri and sway are supported. Everything compositor-specific lives in
 `wayhint/compositors/`: a backend only has to report the focused window
 (position on its output, size, pid, app_id) and that output's name and scale.
 The backend is picked from the environment, and `WAYHINT_COMPOSITOR=<name>`
@@ -28,8 +28,11 @@ Wayland apps can't know where their window sits on screen, so AT-SPI's
 
 - **Widget position inside its window.** AT-SPI `CoordType.WINDOW`, which the
   app knows.
-- **Window position on the output.** niri IPC (`niri msg --json focused-window`
-  → `layout.tile_pos_in_workspace_view + layout.window_offset_in_tile`).
+- **Window position on the output.** From the compositor's IPC:
+  - niri: `niri msg --json focused-window` →
+    `layout.tile_pos_in_workspace_view + layout.window_offset_in_tile`.
+  - sway: `swaymsg -t get_tree` → focused node's `rect + window_rect`, minus
+    its output's `rect`.
 
 The labels are drawn on a transparent `gtk4-layer-shell` overlay on the focused
 output.
@@ -47,8 +50,8 @@ output.
 
 ## Requirements
 
-`python-gobject`, `at-spi2-core`, `gtk4`, `gtk4-layer-shell`, and `niri` with
-layout info in IPC. The click fallback (M2) will also need `ydotool`.
+`python-gobject`, `at-spi2-core`, `gtk4`, `gtk4-layer-shell`, and either `niri`
+with layout info in IPC or `sway` (`swaymsg` in PATH). The click fallback (M2) will also need `ydotool`.
 
 niri must be started via `niri-session` or a display manager, so the AT-SPI
 bus is running. Tiled windows need a niri build newer than 26.04 (http://github.com/niri-wm/niri/pull/4711);
@@ -103,8 +106,8 @@ nix run github:sochotnicky/wayhint -- pick --delay 2 -v   # try without installi
 ```
 
 The package wraps `wayhint` with the GObject typelibs and preloads
-gtk4-layer-shell, so it starts without `nix develop`. `niri` isn't bundled, so
-`niri msg` always matches the running compositor.
+gtk4-layer-shell, so it starts without `nix develop`. `niri` and `sway` aren't
+bundled, so `niri msg` / `swaymsg` always match the running compositor.
 
 niri bind:
 
@@ -112,6 +115,12 @@ niri bind:
 binds {
     Mod+F { spawn "wayhint" "pick"; }
 }
+```
+
+sway bind:
+
+```
+bindsym $mod+f exec wayhint pick
 ```
 
 ## Diagnostics
@@ -168,7 +177,7 @@ covers your setup. The main differences:
 
 | | wayhint | hints |
 |---|---|---|
-| Compositors | niri only (backend interface ready for more) | X11 and several Wayland compositors (sway, Hyprland, niri, KDE, GNOME via an extension, …) |
+| Compositors | niri and sway (backend interface ready for more) | X11 and several Wayland compositors (sway, Hyprland, niri, KDE, GNOME via an extension, …) |
 | Clicking | AT-SPI actions (press, click, jump, context menu); no root, no setup | Real mouse events via uinput; one-time setup with sudo, plus a background service |
 | Beyond clicking | Focus, right-click | Also hover, drag, scrolling and keyboard mouse movement |
 | Apps without an accessibility tree | Not supported | OpenCV fallback (finds elements in a screenshot) |

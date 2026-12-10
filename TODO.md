@@ -41,7 +41,18 @@
 ## Other compositors
 - [x] Backend interface: `wayhint/compositors/` (focused window + output); niri backend.
       Detection via env (`NIRI_SOCKET`), `WAYHINT_COMPOSITOR` overrides.
-- [ ] sway backend: `swaymsg -t get_tree` (rect + window_rect) and `get_outputs`.
+- [x] sway backend: `swaymsg -t get_tree` (rect + window_rect) and `get_outputs`.
+      Checked on headless sway (gaps, borders, floating, scale 1.5) against a grim
+      screenshot. Still to check on a real session: Xwayland apps, CSD shadows on
+      floating GTK windows, tabbed/stacked titlebars.
+- [ ] Generic fallback for compositors without position IPC (labwc, dwl, other
+      wlroots ones), via `pywayland`: capture the focused toplevel with
+      `ext-image-copy-capture-v1` + `ext-foreign-toplevel-image-capture-source-v1`
+      (wlroots >= 0.19), capture its output, and find the window image inside the
+      output image (exact pixel match, e.g. row signatures or `cv2.matchTemplate`).
+      Pick the toplevel via `ext-foreign-toplevel-list` (+ wlr-foreign-toplevel for
+      the activated state). Caveats: fractional scaling, occluded windows, cost per
+      pick. Ship as an opt-in backend (`WAYHINT_COMPOSITOR=screencopy`).
 - [ ] Hyprland backend: `hyprctl -j activewindow` / `monitors`.
 - [ ] KDE: needs a KWin script for geometry (see hints' plasmashell backend).
 - GNOME: no layer-shell, so the overlay would need a Shell extension. Out of scope for now.

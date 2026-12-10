@@ -52,7 +52,7 @@ python3Packages.buildPythonApplication {
   pythonImportsCheck = [ "wayhint" ];
 
   meta = {
-    description = "Vimium-style keyboard hints over AT-SPI for niri/Wayland";
+    description = "Vimium-style keyboard hints over AT-SPI for niri/sway (Wayland)";
     mainProgram = "wayhint";
     platforms = lib.platforms.linux;
   };

@@ -57,6 +57,7 @@ class Output:
 # Environment variable each compositor sets -> backend module name.
 _DETECT = [
     ("NIRI_SOCKET", "niri"),
+    ("SWAYSOCK", "sway"),
 ]
 
 _backend: ModuleType | None = None
