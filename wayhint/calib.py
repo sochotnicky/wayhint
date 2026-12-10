@@ -70,7 +70,10 @@ def calibrate(frame_ext, win_size, output_scale: float, docs: list,
         else:
             continue  # doc narrower than the window; can't tell its scale
         cal.web_scale = scale
-        if _close(dh / scale, wh):
+        # Absolute tolerance (rounding only): a ratio would also accept a document
+        # sitting below a short native menu bar in a tall window (Signal: 1334 vs
+        # 1366), and take the menu bar's height as the margin.
+        if abs(dh / scale - wh) <= 2:
             cal.margin = (dx / scale, dy / scale)
             cal.source = f"document {dw}x{dh} @ scale {scale:.3g}"
         else:
