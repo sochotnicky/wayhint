@@ -71,7 +71,11 @@ python -m wayhint pick --delay 2 -v   # from a terminal: focus the target within
 Type a label to press or click the element. Text fields get focus. Modifiers
 on the last key: **Shift** opens the element's context menu (right click),
 **Ctrl** only focuses it. Backspace undoes a key, Esc cancels. Yellow labels
-are clickable elements and blue labels are text fields.
+are clickable elements and blue labels are text fields. Once you type the first
+key, the labels that still match also show their element's text, so you can
+see what you're about to press. The text goes right of the label, or under or
+over it when neighbours leave no room, and is shortened rather than covering
+another label. Tab shows the text on every label.
 
 The scan walks the accessibility tree, skipping hidden subtrees. If the walk
 hits `--max-nodes`, it falls back to AT-SPI Collection, when the app supports

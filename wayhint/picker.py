@@ -57,7 +57,7 @@ def prepare(opts: Options) -> Prepared:
 
     labels = act.make_labels(len(s.items), opts.alphabet)
     ox, oy = s.origin
-    boxes = [Box(lbl, ox + it.x, oy + it.y, it.w, it.h, it.cand.editable)
+    boxes = [Box(lbl, ox + it.x, oy + it.y, it.w, it.h, it.cand.editable, it.cand.name)
              for lbl, it in zip(labels, s.items)]
     return Prepared(s, labels, boxes, log)
 
