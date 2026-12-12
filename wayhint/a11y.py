@@ -3,7 +3,7 @@
 Why not libatspi: every libatspi call is one blocking D-Bus round trip, and
 apps answer on their main thread. Firefox takes ~85 µs per request, but a
 round trip costs several times that, so a walk spends most of its time
-waiting. Here a `Batch` keeps many requests in flight at once, so the walk is
+waiting. Here `fetch()` keeps many requests in flight at once, so the walk is
 limited by how fast the app answers, not by latency (~2.5x faster on Firefox).
 
 It also sidesteps libatspi's object cache: every pick reads fresh data, which
@@ -15,8 +15,6 @@ Only the Atspi enums are used from libatspi; it never opens its own connection.
 
 from __future__ import annotations
 
-from collections import deque
-from collections.abc import Callable
 
 import gi
 
@@ -195,54 +193,51 @@ def desktop_apps() -> list[Node]:
     return [n for n in (Node.ref(c) for c in (r[0] if r else [])) if n is not None]
 
 
-class Batch:
-    """Pipelined async calls. Queue calls with callbacks (which may queue more),
-    then run() until everything has been answered.
+Request = tuple  # (node, interface, method, args or None)
+
+
+def request(node: Node, iface: str, method: str, args=None) -> Request:
+    return (node, iface, method, args)
+
+
+def prop_request(node: Node, iface: str, name: str) -> Request:
+    return (node, PROPS, "Get", GLib.Variant("(ss)", (iface, name)))
+
+
+def fetch(requests: list[Request], max_in_flight: int = 128) -> list:
+    """Send all requests, keeping up to max_in_flight on the wire, and return
+    their answers in the same order: each reply's single value (property
+    values unwrapped), or None on any error.
 
     Replies are dispatched on a private main context, so a scan inside the
     daemon's main loop can't re-enter the daemon's other handlers.
     """
+    results: list = [None] * len(requests)
+    if not requests:
+        return results
+    conn = bus()
+    ctx = GLib.MainContext()
+    sent = 0
+    in_flight = 0
 
-    def __init__(self, max_in_flight: int = 128):
-        self.max_in_flight = max_in_flight
-        self.ctx = GLib.MainContext()
-        self.queue: deque = deque()
-        self.in_flight = 0
-        self.conn = bus()
-
-    def call(self, node: Node, iface: str, method: str, args,
-             cb: Callable[[tuple | None], None]) -> None:
-        """cb gets the unpacked reply tuple, or None on any error."""
-        self.queue.append((node, iface, method, args, cb))
-
-    def prop(self, node: Node, iface: str, name: str, cb) -> None:
-        self.call(node, PROPS, "Get", GLib.Variant("(ss)", (iface, name)),
-                  lambda r: cb(None if r is None else r[0]))
-
-    def _pump(self) -> None:
-        # FIFO keeps requests roughly in tree order, so the app answers a level
-        # before moving deeper.
-        while self.queue and self.in_flight < self.max_in_flight:
-            node, iface, method, args, cb = self.queue.popleft()
-            self.in_flight += 1
-            self.conn.call(node.bus_name, node.path, iface, method, args, None,
-                           Gio.DBusCallFlags.NONE, ASYNC_TIMEOUT_MS, None,
-                           self._done, cb)
-
-    def _done(self, conn, res, cb) -> None:
-        self.in_flight -= 1
+    def done(conn, res, i) -> None:
+        nonlocal in_flight
+        in_flight -= 1
         try:
-            value = conn.call_finish(res).unpack()
-        except GLib.Error:
-            value = None
-        cb(value)
+            results[i] = conn.call_finish(res).unpack()[0]
+        except (GLib.Error, IndexError):
+            pass
 
-    def run(self) -> None:
-        self.ctx.push_thread_default()
-        try:
-            self._pump()
-            while self.in_flight or self.queue:
-                self.ctx.iteration(True)
-                self._pump()
-        finally:
-            self.ctx.pop_thread_default()
+    ctx.push_thread_default()
+    try:
+        while sent < len(requests) or in_flight:
+            while sent < len(requests) and in_flight < max_in_flight:
+                node, iface, method, args = requests[sent]
+                conn.call(node.bus_name, node.path, iface, method, args, None,
+                          Gio.DBusCallFlags.NONE, ASYNC_TIMEOUT_MS, None, done, sent)
+                sent += 1
+                in_flight += 1
+            ctx.iteration(True)
+    finally:
+        ctx.pop_thread_default()
+    return results
