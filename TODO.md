@@ -81,6 +81,10 @@
   (Chromium) 334 → 114 ms per pick, same hints. It also avoids libatspi's object cache,
   which would serve stale data in the long-lived daemon. Firefox's `GetActions` returns
   junk (`;;`), so action names come from `NActions` + `GetName(i)`.
+- The daemon must not query itself: once it has shown an overlay, GTK registers it with
+  AT-SPI, and asking it for its name while it is blocked in the scan waits for the D-Bus
+  timeout (~2 s per pick, every app). `GTK_A11Y=none` for wayhint, and app lookup skips
+  our own pid.
 - Calibration per app (output scale 1.5):
   - Mattermost: web doc fills the window -> scale 1.5, margin from the doc (16/10).
   - Slack: native menu bar above the web view -> scale 1.5 from doc width, margin

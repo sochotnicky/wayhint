@@ -9,6 +9,7 @@ for its enums.
 
 from __future__ import annotations
 
+import os
 import time
 from dataclasses import dataclass, field
 
@@ -104,14 +105,23 @@ _BUS_DAEMON = Node("org.freedesktop.DBus", "/org/freedesktop/DBus")
 
 
 def _app_info(apps: list[Node], props=("Name", "ChildCount")) -> list[dict]:
-    """pid plus the given Accessible properties of each app, in one batch."""
+    """pid plus the given Accessible properties of each app.
+
+    Our own process is never asked: it can't answer while it is busy here, so
+    each request would wait for the D-Bus timeout (GTK registers the daemon
+    once it has shown an overlay, unless GTK_A11Y=none)."""
     out = [{"node": a, "pid": None, "name": "", "windows": 0, "toolkit": ""} for a in apps]
     b = a11y.Batch()
     for info in out:
-        a = info["node"]
         b.call(_BUS_DAEMON, "org.freedesktop.DBus", "GetConnectionUnixProcessID",
-               GLib.Variant("(s)", (a.bus_name,)),
+               GLib.Variant("(s)", (info["node"].bus_name,)),
                lambda r, info=info: info.__setitem__("pid", r[0] if r else None))
+    b.run()
+
+    out = [info for info in out if info["pid"] != os.getpid()]
+    b = a11y.Batch()
+    for info in out:
+        a = info["node"]
         if "Name" in props:
             b.prop(a, ACC, "Name", lambda v, info=info: info.__setitem__("name", v or ""))
         if "ChildCount" in props:

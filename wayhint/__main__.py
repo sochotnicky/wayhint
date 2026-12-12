@@ -32,6 +32,11 @@ def _ensure_layer_shell_preload() -> None:
     # warnings). Must be set before GTK initialises.
     if not os.environ.get("WAYHINT_KEEP_THEME"):
         os.environ["GTK_THEME"] = "Adwaita"
+    # Don't register our own overlay with AT-SPI. Otherwise, once the daemon has
+    # shown a window, every scan also asks the daemon itself for its name, and it
+    # can't answer while it is blocked in that scan (each pick waited for the
+    # D-Bus timeout).
+    os.environ.setdefault("GTK_A11Y", "none")
     if os.environ.get("WAYHINT_PRELOADED"):
         return
     lib = os.environ.get("WAYHINT_LAYER_SHELL_LIB") or ctypes.util.find_library(
