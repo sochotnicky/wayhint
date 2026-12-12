@@ -143,8 +143,7 @@ def cmd_probe(args) -> int:
         if app is None:
             print("wayhint: no AT-SPI app for the focused window", file=sys.stderr)
             return 2
-        for i in range(app.get_child_count()):
-            w = app.get_child_at_index(i)
+        for i, w in enumerate(app.children()):
             print(f"--- window {i}")
             tree.dump_tree(w, args.tree if args.tree is not None else 3)
         return 0

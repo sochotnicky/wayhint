@@ -2,6 +2,9 @@
 
 Coordinates are always requested as Atspi.CoordType.WINDOW (relative to the
 toplevel), because on Wayland apps can't know their own screen position.
+
+All requests go through `a11y` (raw D-Bus, pipelined); libatspi is only used
+for its enums.
 """
 
 from __future__ import annotations
@@ -9,10 +12,10 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field
 
-import gi
+from gi.repository import GLib
 
-gi.require_version("Atspi", "2.0")
-from gi.repository import Atspi  # noqa: E402
+from . import a11y
+from .a11y import ACC, ACTION, COLLECTION, COMPONENT, Atspi, Node
 
 R = Atspi.Role
 S = Atspi.StateType
@@ -38,31 +41,9 @@ ACTION_ROLES = {
 for _name in ("PUSH_BUTTON_MENU",):  # newer at-spi versions only
     if hasattr(R, _name):
         ACTION_ROLES.add(getattr(R, _name))
-
-
-def _safe(fn, default=None):
-    try:
-        return fn()
-    except Exception:  # dead objects, D-Bus timeouts, missing ifaces
-        return default
-
-
-def _extents(node) -> tuple[int, int, int, int] | None:
-    comp = _safe(node.get_component_iface)
-    if comp is None:
-        return None
-    r = _safe(lambda: comp.get_extents(Atspi.CoordType.WINDOW))
-    if r is None:
-        return None
-    return (r.x, r.y, r.width, r.height)
-
-
-def _actions(node) -> list[str]:
-    act = _safe(node.get_action_iface)
-    if act is None:
-        return []
-    n = _safe(act.get_n_actions, 0) or 0
-    return [(_safe(lambda i=i: act.get_action_name(i), "") or "") for i in range(n)]
+_ACTION_ROLE_INTS = {int(r) for r in ACTION_ROLES}
+_SKIP_ROLES = {int(R.FRAME), int(R.WINDOW), int(R.APPLICATION)}
+_WINDOW_COORDS = GLib.Variant("(u)", (int(Atspi.CoordType.WINDOW),))
 
 
 @dataclass
@@ -78,7 +59,7 @@ class Candidate:
     focusable: bool
     depth: int
     in_web: bool = False  # inside a Chromium/Firefox web document (may use physical px)
-    node: object = field(repr=False, compare=False, default=None)
+    node: Node | None = field(repr=False, compare=False, default=None)
 
 
 @dataclass
@@ -117,118 +98,168 @@ def _is_noise(role_name: str, actions: list[str]) -> bool:
     return role_name in NOISE_ROLES and set(actions) <= WRAPPER_ACTIONS
 
 
-def list_apps():
-    desktop = Atspi.get_desktop(0)
-    out = []
-    for i in range(_safe(desktop.get_child_count, 0) or 0):
-        app = _safe(lambda i=i: desktop.get_child_at_index(i))
-        if app is None:
-            continue
-        out.append(
-            {
-                "name": _safe(app.get_name, "") or "",
-                "pid": _safe(app.get_process_id, -1),
-                "toolkit": _safe(app.get_toolkit_name, "") or "",
-                "windows": _safe(app.get_child_count, 0) or 0,
-                "node": app,
-            }
-        )
+# --- apps and windows ------------------------------------------------------------
+
+_BUS_DAEMON = Node("org.freedesktop.DBus", "/org/freedesktop/DBus")
+
+
+def _app_info(apps: list[Node], props=("Name", "ChildCount")) -> list[dict]:
+    """pid plus the given Accessible properties of each app, in one batch."""
+    out = [{"node": a, "pid": None, "name": "", "windows": 0, "toolkit": ""} for a in apps]
+    b = a11y.Batch()
+    for info in out:
+        a = info["node"]
+        b.call(_BUS_DAEMON, "org.freedesktop.DBus", "GetConnectionUnixProcessID",
+               GLib.Variant("(s)", (a.bus_name,)),
+               lambda r, info=info: info.__setitem__("pid", r[0] if r else None))
+        if "Name" in props:
+            b.prop(a, ACC, "Name", lambda v, info=info: info.__setitem__("name", v or ""))
+        if "ChildCount" in props:
+            b.prop(a, ACC, "ChildCount",
+                   lambda v, info=info: info.__setitem__("windows", v or 0))
+        if "ToolkitName" in props:
+            b.prop(a, a11y.APPLICATION, "ToolkitName",
+                   lambda v, info=info: info.__setitem__("toolkit", v or ""))
+    b.run()
     return out
 
 
-def _uncached(app):
-    """The daemon lives for hours: make sure libatspi doesn't answer from a cache
-    filled during an earlier pick (states, names, children change all the time)."""
-    _safe(lambda: app.set_cache_mask(Atspi.Cache.NONE))
-    _safe(app.clear_cache)
-    return app
+def list_apps() -> list[dict]:
+    return _app_info(a11y.desktop_apps(), ("Name", "ChildCount", "ToolkitName"))
 
 
-def find_app(pid: int | None, app_id: str | None):
-    apps = list_apps()
+def find_app(pid: int | None, app_id: str | None) -> Node | None:
+    apps = _app_info(a11y.desktop_apps())
+    # One process can register several apps (e.g. a GTK tray icon next to the Qt
+    # main window); prefer the one that has windows.
+    by_windows = sorted(apps, key=lambda a: a["windows"] == 0)
     if pid is not None:
-        for a in apps:
+        for a in by_windows:
             if a["pid"] == pid:
-                return _uncached(a["node"])
+                return a["node"]
     if app_id:
         key = app_id.lower().split(".")[-1]
-        for a in apps:
+        for a in by_windows:
             if key and key in a["name"].lower():
-                return _uncached(a["node"])
+                return a["node"]
     return None
 
 
-def find_frame(app, title: str):
-    frames = []
-    for i in range(_safe(app.get_child_count, 0) or 0):
-        f = _safe(lambda i=i: app.get_child_at_index(i))
-        if f is not None:
-            frames.append(f)
+def find_frame(app: Node, title: str) -> Node | None:
+    frames = app.children()
     if not frames:
         return None
-    for f in frames:  # 1) exact title match
-        if title and (_safe(f.get_name, "") or "") == title:
+    info = [{"name": "", "states": 0} for _ in frames]
+    b = a11y.Batch()
+    for f, d in zip(frames, info):
+        b.prop(f, ACC, "Name", lambda v, d=d: d.__setitem__("name", v or ""))
+        b.call(f, ACC, "GetState", None,
+               lambda r, d=d: d.__setitem__("states", a11y.state_bits(r[0]) if r else 0))
+    b.run()
+    for f, d in zip(frames, info):  # 1) exact title match
+        if title and d["name"] == title:
             return f
-    for f in frames:  # 2) ACTIVE state
-        st = _safe(f.get_state_set)
-        if st is not None and st.contains(S.ACTIVE):
-            return f
-    for f in frames:  # 3) first showing
-        st = _safe(f.get_state_set)
-        if st is not None and st.contains(S.SHOWING):
-            return f
+    for state in (S.ACTIVE, S.SHOWING):  # 2) ACTIVE, 3) first showing
+        for f, d in zip(frames, info):
+            if a11y.has(d["states"], state):
+                return f
     return frames[0]
 
 
-def is_chromium(app) -> bool:
-    return (_safe(app.get_toolkit_name, "") or "").lower() == "chromium"
+def is_chromium(app: Node) -> bool:
+    return app.toolkit().lower() == "chromium"
 
 
-def wake_chromium(frame) -> None:
+def wake_chromium(frame: Node) -> None:
     """Chromium builds its web accessibility tree lazily: it switches on when a client
     asks any of its objects for attributes or relations (as Orca does). No
     --force-renderer-accessibility needed, as long as the app registered with AT-SPI
     at startup (a11y bus IsEnabled / ACCESSIBILITY_ENABLED=1)."""
-    _safe(frame.get_attributes)
-    _safe(frame.get_relation_set)
+    frame.attributes()
+    frame.relation_set()
 
 
-def frame_extents(frame):
-    return _extents(frame)
+def frame_extents(frame: Node):
+    return frame.extents()
 
+
+# --- candidates --------------------------------------------------------------------
 
 class _Collector:
-    """Shared candidate filtering for the tree walk and the Collection query."""
+    """Shared candidate filtering for the tree walk and the Collection query.
 
-    def __init__(self, stats: Stats):
+    Requests are pipelined, so candidates complete in any order; each carries a
+    key (its position in document order) and finish() sorts by it before
+    de-duplicating, which keeps the result deterministic.
+    """
+
+    def __init__(self, stats: Stats, batch: a11y.Batch):
         self.stats = stats
-        self.cands: list[Candidate] = []
-        self.seen_rects: dict[tuple[int, int, int, int], int] = {}  # rect -> index
+        self.batch = batch
+        self.found: list[tuple[tuple, Candidate]] = []
 
-    def consider(self, node, states, role, depth: int, in_web: bool) -> None:
-        if role in (R.FRAME, R.WINDOW, R.APPLICATION):
+    def consider(self, node: Node, states: int, role: int | None, depth: int,
+                 in_web: bool, key: tuple) -> None:
+        if role in _SKIP_ROLES:
             return
-        editable = states.contains(S.EDITABLE)
-        focusable = states.contains(S.FOCUSABLE)
-        actions = None
-        is_cand = role in ACTION_ROLES or editable
-        if not is_cand and focusable:
-            actions = _actions(node)
-            is_cand = bool(actions)
-        if not is_cand:
+        editable = a11y.has(states, S.EDITABLE)
+        focusable = a11y.has(states, S.FOCUSABLE)
+        action_role = role in _ACTION_ROLE_INTS
+        if not (action_role or editable or focusable):
             return
-        ext = _extents(node)
+        got: dict = {}
+
+        def part(k):
+            def cb(v):
+                got[k] = v
+                if len(got) == 3:
+                    self._finish_one(node, role, got, editable, focusable, action_role,
+                                     depth, in_web, key)
+            return cb
+
+        b = self.batch
+        got_ext = part("ext")
+        b.call(node, COMPONENT, "GetExtents", _WINDOW_COORDS,
+               lambda r: got_ext(tuple(r[0]) if r else None))
+        b.prop(node, ACC, "Name", part("name"))
+        self._actions(node, part("acts"))
+
+    def _actions(self, node: Node, cb) -> None:
+        def got_n(n):
+            if not n:
+                cb([])
+                return
+            names: list = [None] * n
+            left = [n]
+
+            def one(i, r):
+                names[i] = (r[0] if r else "") or ""
+                left[0] -= 1
+                if not left[0]:
+                    cb(names)
+
+            for i in range(n):
+                self.batch.call(node, ACTION, "GetName", GLib.Variant("(i)", (i,)),
+                                lambda r, i=i: one(i, r))
+
+        self.batch.prop(node, ACTION, "NActions", got_n)
+
+    def _finish_one(self, node, role, got, editable, focusable, action_role, depth,
+                    in_web, key) -> None:
+        acts = got["acts"]
+        if not (action_role or editable or acts):
+            return
+        ext = got["ext"]
         if not ext or ext[2] <= 0 or ext[3] <= 0:
             return  # clipping to the window happens after calibration
-        role_name = _safe(node.get_role_name, "?") or "?"
-        acts = actions if actions is not None else _actions(node)
+        role_name = a11y.role_name(role)
         if _is_noise(role_name, acts):
             self.stats.dropped_noise += 1
             return
         x, y, w, h = ext
-        cand = Candidate(
+        self.found.append((key, Candidate(
             role=role_name,
-            name=(_safe(node.get_name, "") or "").strip(),
+            name=(got["name"] or "").strip(),
             x=x, y=y, w=w, h=h,
             actions=acts,
             editable=editable,
@@ -236,84 +267,142 @@ class _Collector:
             depth=depth,
             in_web=in_web,
             node=node,
-        )
-        idx = self.seen_rects.get(ext)
-        if idx is None:
-            self.seen_rects[ext] = len(self.cands)
-            self.cands.append(cand)
-        else:
-            old = self.cands[idx]
-            if _score(acts, editable) > _score(old.actions, old.editable):
-                if not cand.name:
-                    cand.name = old.name
-                self.cands[idx] = cand
+        )))
+
+    def finish(self) -> list[Candidate]:
+        cands: list[Candidate] = []
+        seen_rects: dict[tuple[int, int, int, int], int] = {}  # rect -> index
+        for _key, cand in sorted(self.found, key=lambda kc: kc[0]):
+            rect = (cand.x, cand.y, cand.w, cand.h)
+            idx = seen_rects.get(rect)
+            if idx is None:
+                seen_rects[rect] = len(cands)
+                cands.append(cand)
+            else:
+                old = cands[idx]
+                if _score(cand.actions, cand.editable) > _score(old.actions, old.editable):
+                    if not cand.name:
+                        cand.name = old.name
+                    cands[idx] = cand
+        return cands
 
 
 def collect(
-    frame,
+    frame: Node,
     bounds: tuple[int, int] | None = None,
     max_nodes: int = 8000,
     max_depth: int = 80,
 ) -> tuple[list[Candidate], Stats]:
-    """Walk the frame's subtree node by node (works everywhere, slowest)."""
+    """Walk the frame's subtree, pruning hidden subtrees (works everywhere).
+
+    Each node costs a few requests (state, role, children; extents, name and
+    actions for candidates); they are all pipelined, level after level."""
     t0 = time.monotonic()
     stats = Stats(method="walk")
-    col = _Collector(stats)
-    stack = [(frame, 0, False)]
+    batch = a11y.Batch()
+    col = _Collector(stats, batch)
+    docs: list[tuple[tuple, tuple]] = []
+    started = [0]
 
-    while stack:
-        node, depth, in_web = stack.pop()
-        stats.visited += 1
-        if stats.visited > max_nodes:
+    def visit(node: Node, depth: int, in_web: bool, key: tuple) -> None:
+        if started[0] >= max_nodes:
             stats.capped = True
-            break
+            return
+        started[0] += 1
+        got: dict = {}
 
-        states = _safe(node.get_state_set)
-        if states is None:
-            continue
-        if depth > 0 and not states.contains(S.SHOWING):
+        def part(k):
+            def cb(v):
+                got[k] = v
+                if len(got) == 3:
+                    process(node, depth, in_web, key, got)
+            return cb
+
+        batch.call(node, ACC, "GetState", None, part("st"))
+        batch.call(node, ACC, "GetRole", None, part("role"))
+        batch.call(node, ACC, "GetChildren", None, part("ch"))
+
+    def process(node, depth, in_web, key, got) -> None:
+        stats.visited += 1
+        if got["st"] is None:
+            return
+        states = a11y.state_bits(got["st"][0])
+        if depth > 0 and not a11y.has(states, S.SHOWING):
             stats.pruned_hidden += 1
-            continue
-
-        role = _safe(node.get_role)
-        if role == R.DOCUMENT_WEB:
-            ext = _extents(node)
-            if ext:
-                stats.docs.append(ext)
+            return
+        role = got["role"][0] if got["role"] else None
+        if role == int(R.DOCUMENT_WEB):
+            batch.call(node, COMPONENT, "GetExtents", _WINDOW_COORDS,
+                       lambda r: r and docs.append((key, tuple(r[0]))))
             in_web = True
         if depth > 0:
-            col.consider(node, states, role, depth, in_web)
+            col.consider(node, states, role, depth, in_web, key)
+        if depth >= max_depth:
+            return
 
-        if depth < max_depth:
-            n = _safe(node.get_child_count, 0) or 0
-            # push in reverse so traversal is document order
-            for i in range(n - 1, -1, -1):
-                child = _safe(lambda i=i: node.get_child_at_index(i))
+        def descend(refs) -> None:
+            for i, ref in enumerate(refs):
+                child = Node.ref(ref) if ref else None
                 if child is not None:
-                    stack.append((child, depth + 1, in_web))
+                    visit(child, depth + 1, in_web, key + (i,))
 
+        if got["ch"] is not None:
+            descend(got["ch"][0])
+        else:  # no GetChildren (or the node manages descendants): one by one
+            def got_count(n) -> None:
+                refs: list = [None] * (n or 0)
+                left = [len(refs)]
+
+                def one(i, r):
+                    refs[i] = r[0] if r else None
+                    left[0] -= 1
+                    if not left[0]:
+                        descend(refs)
+
+                for i in range(len(refs)):
+                    batch.call(node, ACC, "GetChildAtIndex", GLib.Variant("(i)", (i,)),
+                               lambda r, i=i: one(i, r))
+
+            batch.prop(node, ACC, "ChildCount", got_count)
+
+    visit(frame, 0, False, ())
+    batch.run()
+    stats.docs = [ext for _key, ext in sorted(docs, key=lambda kd: kd[0])]
+    cands = col.finish()
     stats.seconds = time.monotonic() - t0
-    return col.cands, stats
+    return cands, stats
 
 
-def _rule(states: list, roles: list | None = None):
+def _bitset(values, words: int) -> list[int]:
+    out = [0] * words
+    for v in values:
+        if int(v) < 32 * words:  # the wire format has no room for newer roles
+            out[int(v) // 32] |= 1 << (int(v) % 32)
+    return [w - (1 << 32) if w >= 1 << 31 else w for w in out]  # D-Bus `ai` is signed
+
+
+def _rule(states: list, roles: list | None = None) -> GLib.Variant:
     M = Atspi.CollectionMatchType
-    return Atspi.MatchRule.new(
-        Atspi.StateSet.new(states), M.ALL,
-        {}, M.ALL,
-        list(roles or []), M.ANY if roles else M.ALL,
-        [], M.ALL,
+    return GLib.Variant("(aiia{ss}iaiiasib)", (
+        _bitset(states, 2), int(M.ALL),
+        {}, int(M.ALL),
+        _bitset(roles or [], 4), int(M.ANY if roles else M.ALL),
+        [], int(M.ALL),
         False,
+    ))
+
+
+def _get_matches(batch: a11y.Batch, frame: Node, rule: GLib.Variant, cb) -> None:
+    args = GLib.Variant.new_tuple(
+        rule,
+        GLib.Variant("u", int(Atspi.CollectionSortOrder.CANONICAL)),
+        GLib.Variant("i", 0),
+        GLib.Variant("b", True),
     )
+    batch.call(frame, COLLECTION, "GetMatches", args, cb)
 
 
-def _matches(coll, rule) -> list:
-    return _safe(
-        lambda: coll.get_matches(rule, Atspi.CollectionSortOrder.CANONICAL, 0, True), []
-    ) or []
-
-
-def collect_collection(frame, web_scaled: bool) -> tuple[list[Candidate], Stats] | None:
+def collect_collection(frame: Node, web_scaled: bool) -> tuple[list[Candidate], Stats] | None:
     """Ask the app for matching nodes in a few D-Bus calls (AT-SPI Collection).
 
     Returns None if the app doesn't implement Collection (e.g. GTK4). The tree
@@ -321,54 +410,79 @@ def collect_collection(frame, web_scaled: bool) -> tuple[list[Candidate], Stats]
     (web_scaled=True) every node is treated as web content. Native Chromium
     widgets (e.g. Electron window controls) may then be misplaced.
     """
-    coll = _safe(frame.get_collection_iface)
-    if coll is None:
-        return None
     t0 = time.monotonic()
     stats = Stats(method="collection")
-    col = _Collector(stats)
-
-    for ext in (_extents(d) for d in _matches(coll, _rule([S.SHOWING], [R.DOCUMENT_WEB]))):
-        if ext:
-            stats.docs.append(ext)
-
+    batch = a11y.Batch()
     queries = [
+        _rule([S.SHOWING], [R.DOCUMENT_WEB]),
         _rule([S.SHOWING], sorted(ACTION_ROLES, key=int)),
         _rule([S.SHOWING, S.FOCUSABLE]),
         _rule([S.SHOWING, S.EDITABLE]),
     ]
-    for q in queries:
-        for node in _matches(coll, q):
-            stats.visited += 1
-            states = _safe(node.get_state_set)
-            if states is None:
+    results: list = [None] * len(queries)
+    for qi, q in enumerate(queries):
+        _get_matches(batch, frame, q, lambda r, qi=qi: results.__setitem__(qi, r))
+    batch.run()
+    if all(r is None for r in results):
+        return None
+
+    batch = a11y.Batch()
+    col = _Collector(stats, batch)
+    docs: list[tuple[int, tuple]] = []
+    for i, ref in enumerate(results[0][0] if results[0] else []):
+        node = Node.ref(ref)
+        if node is not None:
+            batch.call(node, COMPONENT, "GetExtents", _WINDOW_COORDS,
+                       lambda e, i=i: e and docs.append((i, tuple(e[0]))))
+
+    seen: set[Node] = set()
+    order = 0
+    for r in results[1:]:
+        for ref in (r[0] if r else []):
+            node = Node.ref(ref)
+            if node is None or node in seen:
                 continue
-            col.consider(node, states, _safe(node.get_role), -1, web_scaled)
+            seen.add(node)
+            stats.visited += 1
+            order += 1
+            got: dict = {}
 
+            def part(k, node=node, key=(order,), got=got):
+                def cb(v):
+                    got[k] = v
+                    if len(got) == 2 and got["st"] is not None:
+                        col.consider(node, a11y.state_bits(got["st"][0]),
+                                     got["role"][0] if got["role"] else None,
+                                     -1, web_scaled, key)
+                return cb
+
+            batch.call(node, ACC, "GetState", None, part("st"))
+            batch.call(node, ACC, "GetRole", None, part("role"))
+    batch.run()
+    stats.docs = [ext for _i, ext in sorted(docs)]
+    cands = col.finish()
     stats.seconds = time.monotonic() - t0
-    return col.cands, stats
+    return cands, stats
 
 
-def dump_tree(node, max_depth: int, depth: int = 0, out=None):
+def dump_tree(node: Node, max_depth: int, depth: int = 0, out=None):
     """Print the raw tree (for exploring what an app exposes)."""
     import sys
 
     out = out or sys.stdout
     if depth > max_depth:
         return
-    states = _safe(node.get_state_set)
+    states = node.states()
     flags = []
     if states is not None:
         for s, tag in ((S.SHOWING, "S"), (S.FOCUSABLE, "F"), (S.EDITABLE, "E"), (S.ACTIVE, "A")):
-            if states.contains(s):
+            if a11y.has(states, s):
                 flags.append(tag)
     print(
-        f"{'  ' * depth}{_safe(node.get_role_name, '?')} "
-        f"{(_safe(node.get_name, '') or '')[:50]!r} "
-        f"[{''.join(flags)}] {_extents(node)} {_actions(node) or ''}",
+        f"{'  ' * depth}{node.role_name()} "
+        f"{node.name()[:50]!r} "
+        f"[{''.join(flags)}] {node.extents()} {node.actions() or ''}",
         file=out,
     )
-    for i in range(_safe(node.get_child_count, 0) or 0):
-        child = _safe(lambda i=i: node.get_child_at_index(i))
-        if child is not None:
-            dump_tree(child, max_depth, depth + 1, out)
+    for child in node.children():
+        dump_tree(child, max_depth, depth + 1, out)

@@ -19,7 +19,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gtk  # noqa: E402
 
-from . import overlay, picker, tree  # noqa: E402
+from . import a11y, overlay, picker  # noqa: E402
 from .client import socket_path  # noqa: E402
 from .scan import ScanError  # noqa: E402
 
@@ -58,7 +58,7 @@ class Daemon:
         if not self._listen():
             return
         app.hold()  # no windows most of the time; keep running anyway
-        tree.list_apps()  # open the AT-SPI connection now, not on the first pick
+        a11y.bus()  # open the accessibility bus connection now, not on the first pick
         print(f"wayhint daemon: listening on {self.path}", file=sys.stderr)
 
     def _listen(self) -> bool:

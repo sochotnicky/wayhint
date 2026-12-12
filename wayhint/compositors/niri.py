@@ -3,13 +3,38 @@
 from __future__ import annotations
 
 import json
+import os
+import socket
 
 from . import CompositorError, Output, Window, run_json
 
 NAME = "niri"
 
 
+_REQUESTS = {"focused-window": "FocusedWindow", "focused-output": "FocusedOutput"}
+
+
+def _socket_request(request: str):
+    """Ask niri's IPC socket directly (~1 ms; `niri msg` costs a process start)."""
+    path = os.environ.get("NIRI_SOCKET")
+    if not path:
+        raise OSError("NIRI_SOCKET not set")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.settimeout(2)
+        s.connect(path)
+        s.sendall(json.dumps(request).encode() + b"\n")
+        reply = json.loads(s.makefile("rb").readline())
+    if "Err" in reply:
+        raise CompositorError(f"niri: {reply['Err']}")
+    return reply["Ok"][request]
+
+
 def _msg(*args: str):
+    if len(args) == 1 and args[0] in _REQUESTS:
+        try:
+            return _socket_request(_REQUESTS[args[0]])
+        except (OSError, ValueError, KeyError, TypeError):
+            pass  # fall back to the CLI, which reports errors better
     return run_json(["niri", "msg", "--json", *args], f"niri msg {' '.join(args)}")
 
 

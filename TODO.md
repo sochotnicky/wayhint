@@ -75,6 +75,12 @@
   tree wake-up, Electron web-content scale + shadow margin calibration.
 
 ## Findings worth remembering
+- Scan speed is bound by D-Bus round trips, not by the app: Firefox answers in ~85 µs
+  but a blocking call costs several times that. `a11y.py` talks to the a11y bus directly
+  and keeps requests in flight (`Batch`): Firefox 190 → 61 ms, Claude desktop
+  (Chromium) 334 → 114 ms per pick, same hints. It also avoids libatspi's object cache,
+  which would serve stale data in the long-lived daemon. Firefox's `GetActions` returns
+  junk (`;;`), so action names come from `NActions` + `GetName(i)`.
 - Calibration per app (output scale 1.5):
   - Mattermost: web doc fills the window -> scale 1.5, margin from the doc (16/10).
   - Slack: native menu bar above the web view -> scale 1.5 from doc width, margin
