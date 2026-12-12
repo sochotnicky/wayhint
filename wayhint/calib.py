@@ -38,7 +38,9 @@ def calibrate(frame_ext, win_size, output_scale: float, docs: list,
     then starts at the visual corner, as in Mattermost). Apps with native chrome
     above the web view (Slack's menu bar) don't, so the margin then comes from
     the frame: its extra width/height over the niri window, split evenly, plus
-    the frame's own position (Firefox reports its frame at e.g. (26, 23)).
+    the frame's own position (Firefox reports its frame at e.g. (26, 23)). A frame
+    shorter than the window is missing a strip at the top instead (Firefox's
+    title bar).
     Only Chromium apps report web content in physical px, so only they need the
     document checks.
     """
@@ -48,7 +50,14 @@ def calibrate(frame_ext, win_size, output_scale: float, docs: list,
 
     if frame_ext and ww:
         fx, fy, fw, fh = frame_ext
-        cal.margin = (fx + (fw - ww) / 2, fy + (fh - wh) / 2)
+        if fh >= wh:
+            my = fy + (fh - wh) / 2  # shadow around the window: split evenly
+        else:
+            # The frame leaves out a strip at the top (Firefox with its title bar
+            # shown: frame at y=47 and 25 px shorter than the window); the window
+            # starts that much above the frame.
+            my = fy - (wh - fh)
+        cal.margin = (fx + (fw - ww) / 2, my)
         cal.source = "frame"
 
     if not (chromium and docs and ww):
