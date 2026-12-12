@@ -9,7 +9,8 @@
 
 In `pick`: type the label to press/click the element (text fields get focus).
 Hold Shift on the last key = context menu (right click), Ctrl = focus only.
-Backspace = undo, Esc = cancel.
+Backspace = undo, Esc = cancel. After the first key, matching labels show
+their element's text; Tab shows it on every label.
 """
 
 from __future__ import annotations
